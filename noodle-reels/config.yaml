@@ -41,8 +41,14 @@ options:
   trip_max_gap_days: 2
   generate_albums: true
   generate_monthly: true
+  generate_weekly: true
   generate_yearly: true
+  generate_people: true
+  generate_pets: true
   min_album_assets: 20
+  min_week_assets: 10
+  min_person_assets: 20
+  min_pet_assets: 15
   include_albums: []
   exclude_albums: []
   target_ratio: 0.25
@@ -73,8 +79,14 @@ schema:
   trip_max_gap_days: int(1,7)
   generate_albums: bool
   generate_monthly: bool
+  generate_weekly: bool
   generate_yearly: bool
+  generate_people: bool
+  generate_pets: bool
   min_album_assets: int(5,500)
+  min_week_assets: int(5,200)
+  min_person_assets: int(5,500)
+  min_pet_assets: int(5,500)
   include_albums:
     - str
   exclude_albums:

@@ -148,7 +148,13 @@ class NoodleClient:
         data = r.json()
         return [a for a in data.get("assets", []) if not a.get("isTrashed")]
 
-    def search_period(self, after: datetime, before: datetime, with_exif: bool = False) -> list[dict[str, Any]]:
+    def search_period(
+        self,
+        after: datetime,
+        before: datetime,
+        with_exif: bool = False,
+        person_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         assets: list[dict[str, Any]] = []
         page = 1
         while True:
@@ -162,6 +168,8 @@ class NoodleClient:
             }
             if with_exif:
                 payload["withExif"] = True
+            if person_ids:
+                payload["personIds"] = person_ids
             r = self.session.post(f"{self.base_url}/api/search/metadata", json=payload, timeout=60)
             r.raise_for_status()
             body = r.json().get("assets", {})
@@ -171,6 +179,27 @@ class NoodleClient:
                 break
             page += 1
         return assets
+
+    def list_people(self) -> list[dict[str, Any]]:
+        r = self.session.get(f"{self.base_url}/api/people", params={"withHidden": "false"}, timeout=30)
+        r.raise_for_status()
+        data = r.json()
+        people = data.get("people", []) if isinstance(data, dict) else data
+        return [p for p in people if p.get("name", "").strip() and not p.get("isHidden")]
+
+    def search_smart(self, query: str, after: datetime, before: datetime, size: int = 250) -> list[dict[str, Any]]:
+        payload = {
+            "query": query,
+            "takenAfter": after.isoformat(),
+            "takenBefore": before.isoformat(),
+            "size": size,
+            "page": 1,
+            "isTrashed": False,
+            "isArchived": False,
+        }
+        r = self.session.post(f"{self.base_url}/api/search/smart", json=payload, timeout=60)
+        r.raise_for_status()
+        return r.json().get("assets", {}).get("items", [])
 
     def get_thumbnail(self, asset_id: str) -> bytes:
         r = self.session.get(
@@ -912,6 +941,30 @@ def run_pass(opts: dict[str, Any]) -> None:
                     save_state(state)
                     jobs_run += 1
 
+    # 1b. Previous calendar week (Mon-Sun)
+    min_week_assets = int(opts.get("min_week_assets") or 10)
+    if bool(opts.get("generate_weekly", True)) and not include_albums:
+        this_monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        prev_monday = this_monday - timedelta(days=7)
+        prev_sunday = this_monday - timedelta(seconds=1)
+        iso_year, iso_week, _ = prev_monday.isocalendar()
+        state_key = f"week:{iso_year:04d}-W{iso_week:02d}"
+        if state_key not in completed:
+            title = f"Week of {prev_monday.day} {prev_monday.strftime('%b %Y')}"
+            assets = client.search_period(prev_monday, prev_sunday)
+            if len(assets) >= min_week_assets:
+                log(f"=== Weekly reel: '{title}' ({len(assets)} assets) ===")
+                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if out:
+                    completed[state_key] = {
+                        "title": title,
+                        "asset_count": len(assets),
+                        "file": str(out),
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    save_state(state)
+                    jobs_run += 1
+
     # 2. Previous calendar month
     if bool(opts.get("generate_monthly", True)) and not include_albums:
         first_this_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -958,6 +1011,75 @@ def run_pass(opts: dict[str, Any]) -> None:
                     }
                     save_state(state)
                     jobs_run += 1
+
+    # 4. Named people (yearly reel per person)
+    min_person_assets = int(opts.get("min_person_assets") or 20)
+    if bool(opts.get("generate_people", True)) and not include_albums:
+        target_year = now.year - 1 if now.month == 1 else now.year
+        after = datetime(target_year, 1, 1, tzinfo=timezone.utc)
+        before = datetime(target_year, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+        try:
+            for person in client.list_people():
+                pid = person["id"]
+                pname = person["name"].strip()
+                state_key = f"person:{pid}:{target_year:04d}"
+                prev = completed.get(state_key)
+                if prev and prev.get("year_closed"):
+                    continue
+                assets = client.search_period(after, before, person_ids=[pid])
+                if len(assets) < min_person_assets:
+                    continue
+                if prev and (len(assets) - int(prev.get("asset_count", 0))) < 25:
+                    continue
+                title = f"{pname} {target_year}"
+                log(f"=== Person reel: '{title}' ({len(assets)} assets) ===")
+                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if out:
+                    completed[state_key] = {
+                        "title": title,
+                        "asset_count": len(assets),
+                        "year_closed": target_year < now.year,
+                        "file": str(out),
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    save_state(state)
+                    jobs_run += 1
+        except Exception as exc:
+            log(f"WARN: Person reels skipped ({exc})")
+
+    # 5. Pets (via Noodle Gallery smart search)
+    min_pet_assets = int(opts.get("min_pet_assets") or 15)
+    if bool(opts.get("generate_pets", True)) and not include_albums:
+        target_year = now.year - 1 if now.month == 1 else now.year
+        state_key = f"pets:{target_year:04d}"
+        prev = completed.get(state_key)
+        if not (prev and prev.get("year_closed")):
+            after = datetime(target_year, 1, 1, tzinfo=timezone.utc)
+            before = datetime(target_year, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+            try:
+                seen: dict[str, dict[str, Any]] = {}
+                for q in ("dog", "cat", "pet"):
+                    for a in client.search_smart(q, after, before, size=150):
+                        seen[a["id"]] = a
+                assets = list(seen.values())
+                if len(assets) >= min_pet_assets and (
+                    not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 20
+                ):
+                    title = f"Pets {target_year}"
+                    log(f"=== Pet reel: '{title}' ({len(assets)} assets) ===")
+                    out = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                    if out:
+                        completed[state_key] = {
+                            "title": title,
+                            "asset_count": len(assets),
+                            "year_closed": target_year < now.year,
+                            "file": str(out),
+                            "created_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                        save_state(state)
+                        jobs_run += 1
+            except Exception as exc:
+                log(f"WARN: Pet reel skipped ({exc})")
 
     log(f"Pass complete ({jobs_run} reel(s) created).")
 

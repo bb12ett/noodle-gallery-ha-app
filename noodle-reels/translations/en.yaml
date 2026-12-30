@@ -44,15 +44,33 @@ configuration:
   generate_albums:
     name: Generate Album Reels
     description: Build highlight reels for albums meeting the minimum asset count.
+  generate_weekly:
+    name: Generate Weekly Recap
+    description: Build a highlight reel for the previous Monday–Sunday week when enough photos/videos exist.
   generate_monthly:
     name: Generate Monthly Recap
     description: Build a highlight reel for the previous calendar month.
   generate_yearly:
     name: Generate Yearly Recap
     description: Build a highlight reel for the previous calendar year.
+  generate_people:
+    name: Generate Person Reels
+    description: Automatically build yearly highlight reels for each named person in Noodle Gallery.
+  generate_pets:
+    name: Generate Pet Reel
+    description: Automatically build a yearly highlight reel of pets using Noodle Gallery smart search.
   min_album_assets:
     name: Minimum Album Size
     description: Skip albums with fewer than this many photos/videos.
+  min_week_assets:
+    name: Minimum Weekly Items
+    description: Skip quiet weeks with fewer than this many photos/videos.
+  min_person_assets:
+    name: Minimum Person Items
+    description: Skip named people with fewer than this many photos/videos.
+  min_pet_assets:
+    name: Minimum Pet Items
+    description: Skip the pets reel if fewer than this many pet photos/videos are found.
   include_albums:
     name: Include Albums Only
     description: Optional allowlist of exact album names to process. Leave empty for all qualifying albums.
