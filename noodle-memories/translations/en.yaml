@@ -1,0 +1,39 @@
+configuration:
+  noodle_url:
+    name: Noodle Gallery URL
+    description: Base URL of your Noodle Gallery or Immich server (e.g. http://192.168.1.50:2283). Do not use localhost.
+  api_key:
+    name: API Key
+    description: API key generated in Noodle Gallery under Account Settings -> API Keys.
+  schedule_enabled:
+    name: Enable Daily Schedule
+    description: Run the built-in daily candidate detection and highlight-reel generation automatically.
+  schedule_daily_at:
+    name: Daily Run Time (HH:MM)
+    description: Local 24-hour wall-clock time for the daily scheduled run (e.g. 09:00 or 03:00).
+  upload_to_immich:
+    name: Upload Finished Films
+    description: Automatically upload completed scheduled films back into Noodle Gallery.
+  output_album_name:
+    name: Output Album Name
+    description: Target album name in Noodle Gallery when uploading finished highlight reels.
+  output_location:
+    name: Output Location
+    description: Path under /media or /share where rendered MP4 highlight reels are saved.
+  music_folder:
+    name: Custom Music Folder
+    description: Optional path under /media or /share with one subfolder per mood for your own music tracks.
+  auth_username:
+    name: Admin Username
+    description: Username for the Noodle Memories web UI.
+  auth_password:
+    name: Admin Password
+    description: Password for the Noodle Memories web UI. Leave blank to auto-generate a persistent password (printed once in logs).
+  tz:
+    name: Timezone
+    description: IANA timezone identifier (e.g. UTC, Europe/London, America/New_York).
+  env_vars:
+    name: Extra Environment Variables
+    description: Additional IMMICH_MEMORIES_* environment variables forwarded to the app.
+network:
+  8080/tcp: Noodle Memories Web UI (host port 22830 by default)

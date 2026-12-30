@@ -1,0 +1,114 @@
+name: Check for Upstream Updates
+
+on:
+  schedule:
+    - cron: "0 6 * * *" # Daily at 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check-noodle-gallery:
+    name: Check open-noodle/gallery
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check latest open-noodle/gallery release
+        id: latest
+        run: |
+          TAG="$(curl -fsSL https://api.github.com/repos/open-noodle/gallery/releases/latest | jq -r '.tag_name // empty')"
+          if [ -z "${TAG}" ]; then
+            echo "ERROR: Could not fetch latest release tag for open-noodle/gallery" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "ver=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "Latest Noodle Gallery release: ${TAG}"
+
+      - name: Compare with build.yaml
+        id: compare
+        run: |
+          CURRENT="$(grep '^  NOODLE_VERSION:' noodle-gallery/build.yaml | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "current=${CURRENT}" >> "$GITHUB_OUTPUT"
+          if [ "${CURRENT}" != "${{ steps.latest.outputs.tag }}" ]; then
+            echo "update=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "update=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump version files
+        if: steps.compare.outputs.update == 'true'
+        run: |
+          NEW_TAG="${{ steps.latest.outputs.tag }}"
+          NEW_VER="${{ steps.latest.outputs.ver }}"
+          sed -i -E "s|(NOODLE_VERSION: \")[^\"]+(\")|\1${NEW_TAG}\2|" noodle-gallery/build.yaml
+          sed -i -E "s|(gallery-server:)[^[:space:]\"]+|\1${NEW_TAG}|g" noodle-gallery/build.yaml
+          sed -i -E "s|(ARG NOODLE_VERSION=\")[^\"]+(\")|\1${NEW_TAG}\2|" noodle-gallery/Dockerfile
+          sed -i -E "s|(^version: \")[^\"]+(\")|\1${NEW_VER}-ha1\2|" noodle-gallery/config.yaml
+
+      - name: Open Pull Request
+        if: steps.compare.outputs.update == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "chore(noodle-gallery): bump to ${{ steps.latest.outputs.tag }}"
+          title: "Bump Noodle Gallery to ${{ steps.latest.outputs.tag }}"
+          body: |
+            Automated update from [`open-noodle/gallery`](https://github.com/open-noodle/gallery/releases/tag/${{ steps.latest.outputs.tag }}).
+
+            > Review release notes for any PostgreSQL / VectorChord changes before merging.
+          branch: "update/noodle-gallery-${{ steps.latest.outputs.tag }}"
+
+  check-noodle-memories:
+    name: Check sam-dumont/immich-memories
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check latest sam-dumont/immich-memories release
+        id: latest
+        run: |
+          TAG="$(curl -fsSL https://api.github.com/repos/sam-dumont/immich-memories/releases/latest | jq -r '.tag_name // empty')"
+          if [ -z "${TAG}" ]; then
+            echo "ERROR: Could not fetch latest release tag for sam-dumont/immich-memories" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "ver=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "Latest immich-memories release: ${TAG}"
+
+      - name: Compare with build.yaml
+        id: compare
+        run: |
+          CURRENT="$(grep '^  MEMORIES_VERSION:' noodle-memories/build.yaml | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "current=${CURRENT}" >> "$GITHUB_OUTPUT"
+          if [ "${CURRENT}" != "${{ steps.latest.outputs.ver }}" ]; then
+            echo "update=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "update=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump version files
+        if: steps.compare.outputs.update == 'true'
+        run: |
+          NEW_VER="${{ steps.latest.outputs.ver }}"
+          sed -i -E "s|(MEMORIES_VERSION: \")[^\"]+(\")|\1${NEW_VER}\2|" noodle-memories/build.yaml
+          sed -i -E "s|(immich-memories:)[^[:space:]\"]+|\1${NEW_VER}|g" noodle-memories/build.yaml
+          sed -i -E "s|(immich-memories:)[^[:space:]\"]+|\1${NEW_VER}|g" noodle-memories/Dockerfile
+          sed -i -E "s|(^version: \")[^\"]+(\")|\1${NEW_VER}-ha1\2|" noodle-memories/config.yaml
+
+      - name: Open Pull Request
+        if: steps.compare.outputs.update == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "chore(noodle-memories): bump to ${{ steps.latest.outputs.tag }}"
+          title: "Bump Noodle Memories to ${{ steps.latest.outputs.tag }}"
+          body: |
+            Automated update from [`sam-dumont/immich-memories`](https://github.com/sam-dumont/immich-memories/releases/tag/${{ steps.latest.outputs.tag }}).
+
+            > Skim release notes for breaking config/environment variable changes before merging.
+          branch: "update/noodle-memories-${{ steps.latest.outputs.tag }}"

@@ -1,0 +1,73 @@
+name: Noodle Gallery
+version: "6.0.1-ha1"
+slug: noodle_gallery
+description: All-in-one Noodle Gallery (Immich fork) photo & video manager with local PostgreSQL + Redis and NAS-ready media storage
+url: https://github.com/bb12ett/noodle-gallery-ha-app
+webui: "http://[HOST]:[PORT:2283]"
+startup: application
+boot: auto
+init: true
+arch:
+  - amd64
+  - aarch64
+map:
+  - type: media
+    read_only: false
+  - type: share
+    read_only: false
+  - type: ssl
+    read_only: true
+backup: cold
+backup_exclude:
+  - "**/cache"
+  - "**/model-cache"
+  - "**/logs"
+privileged:
+  - SYS_ADMIN
+  - DAC_READ_SEARCH
+devices:
+  - /dev/dri
+  - /dev/dri/renderD128
+  - /dev/kfd
+video: true
+udev: true
+ports:
+  2283/tcp: 2283
+  3003/tcp: null
+  5432/tcp: null
+  6379/tcp: null
+ports_description:
+  2283/tcp: Noodle Gallery Web UI & API
+  3003/tcp: Machine Learning Service (optional, internal by default)
+  5432/tcp: PostgreSQL Database (optional, internal by default)
+  6379/tcp: Redis / Valkey (optional, internal by default)
+options:
+  media_location: /media/noodle-gallery
+  enable_ml: true
+  ml_workers: 1
+  ml_model_ttl: 300
+  db_storage_type: SSD
+  log_level: log
+  trusted_proxies: "172.30.32.0/23"
+  tz: UTC
+  external_storage_mounts: []
+  env_vars: []
+schema:
+  media_location: match(^/(media|share)(/.*)?$)
+  enable_ml: bool
+  ml_workers: int(1,8)
+  ml_model_ttl: int(0,)
+  db_storage_type: list(SSD|HDD)
+  log_level: list(verbose|debug|log|warn|error)
+  trusted_proxies: str?
+  tz: str?
+  external_storage_mounts:
+    - source: str
+      target: match(^/mnt/[^/]+$)
+      type: list(cifs|nfs)
+      username: str?
+      password: password?
+      options: str?
+  env_vars:
+    - key: match(^[A-Za-z0-9_]+$)
+      value: str

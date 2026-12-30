@@ -1,0 +1,36 @@
+configuration:
+  media_location:
+    name: Media Location
+    description: Path under /media or /share where Noodle Gallery stores uploaded media and thumbnails. PostgreSQL and Redis always remain on local NVMe inside /data.
+  enable_ml:
+    name: Enable Machine Learning
+    description: Run the bundled ML worker for smart search, face recognition, and pet detection.
+  ml_workers:
+    name: ML Workers
+    description: Number of Gunicorn worker processes for machine learning.
+  ml_model_ttl:
+    name: ML Model TTL (seconds)
+    description: Unload idle ML models from memory after this many seconds (0 to keep loaded).
+  db_storage_type:
+    name: Database Storage Type
+    description: Storage type backing /data (SSD recommended for HAOS NVMe).
+  log_level:
+    name: Log Level
+    description: Noodle Gallery server log verbosity.
+  trusted_proxies:
+    name: Trusted Proxies
+    description: CIDR range(s) trusted for X-Forwarded-* headers (e.g. NGINX proxy).
+  tz:
+    name: Timezone
+    description: IANA timezone identifier (e.g. UTC, Europe/London, America/New_York).
+  external_storage_mounts:
+    name: External Storage Mounts
+    description: Optional SMB/CIFS or NFS shares to mount under /mnt/<name> for external libraries or media.
+  env_vars:
+    name: Extra Environment Variables
+    description: Additional environment variables forwarded to Noodle Gallery.
+network:
+  2283/tcp: Noodle Gallery Web UI & API
+  3003/tcp: Machine Learning Service (optional)
+  5432/tcp: PostgreSQL Database (optional)
+  6379/tcp: Redis Server (optional)

@@ -1,0 +1,60 @@
+name: Noodle Memories
+version: "1.2.0-ha1"
+slug: noodle_memories
+description: Companion app wrapping immich-memories to create automated highlight-reel films from Noodle Gallery or Immich
+url: https://github.com/bb12ett/noodle-gallery-ha-app
+webui: "http://[HOST]:[PORT:8080]"
+startup: application
+boot: auto
+init: true
+arch:
+  - amd64
+  - aarch64
+map:
+  - type: media
+    read_only: false
+  - type: share
+    read_only: false
+  - type: ssl
+    read_only: true
+backup: cold
+backup_exclude:
+  - "**/cache"
+  - "**/models"
+  - "**/logs"
+devices:
+  - /dev/dri
+  - /dev/dri/renderD128
+video: true
+ports:
+  8080/tcp: 22830
+ports_description:
+  8080/tcp: Noodle Memories Web UI (host port 22830 by default)
+options:
+  noodle_url: ""
+  api_key: ""
+  schedule_enabled: false
+  schedule_daily_at: "09:00"
+  upload_to_immich: false
+  output_album_name: "Memories"
+  output_location: /media/noodle-memories
+  music_folder: /media/memories-music
+  auth_username: admin
+  auth_password: ""
+  tz: UTC
+  env_vars: []
+schema:
+  noodle_url: str
+  api_key: password?
+  schedule_enabled: bool
+  schedule_daily_at: match(^([01][0-9]|2[0-3]):[0-5][0-9]$)
+  upload_to_immich: bool
+  output_album_name: str?
+  output_location: match(^/(media|share)(/.*)?$)
+  music_folder: match(^/(media|share)(/.*)?$)?
+  auth_username: str
+  auth_password: password?
+  tz: str?
+  env_vars:
+    - key: match(^[A-Za-z0-9_]+$)
+      value: str
