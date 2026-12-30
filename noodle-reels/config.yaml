@@ -1,0 +1,80 @@
+name: Noodle Reels
+version: "0.1.0"
+slug: noodle_reels
+description: Install-and-forget highlight reel generator for Noodle Gallery / Immich with smart optional vision-LLM curation and Intel QSV FFmpeg rendering
+url: https://github.com/bb12ett/noodle-gallery-ha-app
+startup: application
+boot: auto
+init: true
+arch:
+  - amd64
+  - aarch64
+map:
+  - type: media
+    read_only: false
+  - type: share
+    read_only: false
+  - type: ssl
+    read_only: true
+backup: cold
+backup_exclude:
+  - "**/tmp"
+  - "**/logs"
+devices:
+  - /dev/dri
+  - /dev/dri/renderD128
+video: true
+options:
+  noodle_url: ""
+  api_key: ""
+  output_album_name: "Memories"
+  output_location: /media/noodle-reels
+  music_folder: /media/memories-music
+  schedule_enabled: true
+  schedule_time: "03:00"
+  run_on_start: false
+  generate_albums: true
+  generate_monthly: true
+  generate_yearly: true
+  min_album_assets: 20
+  include_albums: []
+  exclude_albums: []
+  target_ratio: 0.25
+  min_items: 12
+  max_items: 60
+  photo_duration: 3.5
+  video_clip_duration: 5.0
+  llm_base_url: ""
+  llm_api_key: ""
+  llm_model: ""
+  llm_min_score: 5
+  llm_batch_size: 10
+  tz: UTC
+schema:
+  noodle_url: str
+  api_key: password?
+  output_album_name: str
+  output_location: match(^/(media|share)(/.*)?$)
+  music_folder: match(^/(media|share)(/.*)?$)?
+  schedule_enabled: bool
+  schedule_time: match(^([01][0-9]|2[0-3]):[0-5][0-9]$)
+  run_on_start: bool
+  generate_albums: bool
+  generate_monthly: bool
+  generate_yearly: bool
+  min_album_assets: int(5,500)
+  include_albums:
+    - str
+  exclude_albums:
+    - str
+  target_ratio: float(0.05,1.0)
+  min_items: int(4,100)
+  max_items: int(10,200)
+  photo_duration: float(1.5,10.0)
+  video_clip_duration: float(2.0,15.0)
+  llm_base_url: str?
+  llm_api_key: password?
+  llm_model: str?
+  llm_min_score: int(1,10)
+  llm_batch_size: int(2,24)
+  tz: str?

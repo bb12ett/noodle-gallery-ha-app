@@ -1,0 +1,64 @@
+# Noodle Reels Home Assistant App
+
+An **install-and-forget** companion app for **Noodle Gallery** (and Immich) that automatically turns your albums, months, and years into polished highlight-reel MP4s and uploads them straight back into your library.
+
+No Web UI to babysit, no login passwords, no model downloads, and no over-aggressive censorship of family pool/beach photos.
+
+## How It Works
+
+1. **Discovers memories automatically:**
+   - **Albums** (e.g. `Salou 2026`, `Christmas 2026`) with at least `min_album_assets` items.
+   - **Previous month** (e.g. `November 2026`).
+   - **Previous year** recap.
+2. **Curates smartly (optional Vision LLM):**
+   - If you configure `llm_base_url`, `llm_api_key`, and `llm_model` (any OpenAI-compatible endpoint such as Gemini, OpenAI, OpenRouter, or Ollama), thumbnails are scored in batches.
+   - Utility/junk shots are **filtered out**: hire car inspections, receipts, tickets, boarding passes, screenshots, menus, parking signs, blurry/pocket shots, and near-duplicates.
+   - **Family pool, beach, and swimwear photos are scored normally** — never flagged as "nudity".
+   - If the LLM is unset (or temporarily unreachable), it still produces great reels by spreading favourites, videos, and evenly spaced shots across every day.
+3. **Scales proportionally:**
+   - Picks `target_ratio` of each album/period (clamped between `min_items` and `max_items`).
+   - Example: a 200-photo holiday at `0.25` ratio picks **50 highlights** evenly spread across every day of the trip — never just 8!
+4. **Renders & uploads automatically:**
+   - Renders a crisp 1080p 30fps MP4 with a clean title card, gentle Ken Burns zoom on photos, blurred pillarbox for portrait media (no harsh black bars), short video clips, and optional background music from `music_folder`.
+   - Uses **Intel QSV** / **VAAPI** hardware acceleration when available, with automatic `libx264` fallback.
+   - Saves a copy under `output_location` and uploads it directly to your `output_album_name` album in Noodle Gallery.
+   - Records finished reels in `/data/state.json` so they aren't re-rendered unnecessarily.
+
+## Quick Setup
+
+1. In Noodle Gallery, create an API key (**Account Settings → API Keys**).
+2. In Home Assistant (**Settings → Apps → Noodle Reels → Configuration**):
+   - Set `noodle_url` (e.g. `http://192.168.1.50:2283` — do not use `localhost`).
+   - Paste `api_key`.
+   - Optional: add an OpenAI-compatible vision LLM (`llm_base_url`, `llm_api_key`, `llm_model`) to filter out hire car / receipt / screenshot clutter.
+   - Optional: drop MP3/M4A tracks into `music_folder` (`/media/memories-music`).
+3. Click **Start**. Turn `run_on_start: true` for your first test run (then switch it back to `false` if you only want the daily `03:00` schedule).
+
+## Configuration Options
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `noodle_url` | `""` | Base URL of your Noodle Gallery / Immich server. |
+| `api_key` | `""` | API key for reading media and uploading finished reels. |
+| `output_album_name` | `"Memories"` | Album where finished highlight reels are uploaded (auto-created if missing). |
+| `output_location` | `/media/noodle-reels` | Local/NAS folder where rendered MP4s are saved. |
+| `music_folder` | `/media/memories-music` | Optional folder of `.mp3`/`.m4a`/`.flac`/`.wav`/`.ogg` tracks for background music. |
+| `schedule_enabled` | `true` | Run automatically once a day at `schedule_time`. |
+| `schedule_time` | `"03:00"` | Daily 24-hour run time (`HH:MM`). |
+| `run_on_start` | `false` | Run one pass immediately when the app starts (useful for testing). |
+| `generate_albums` | `true` | Create reels for albums with `>= min_album_assets` items. |
+| `generate_monthly` | `true` | Create a recap reel for the previous calendar month. |
+| `generate_yearly` | `true` | Create a recap reel for the previous calendar year. |
+| `min_album_assets` | `20` | Minimum photo/video count required for an album reel. |
+| `include_albums` | `[]` | If non-empty, only generate reels for these album names. |
+| `exclude_albums` | `[]` | Album names to always skip (`output_album_name` is always skipped). |
+| `target_ratio` | `0.25` | Fraction of items to select per reel (e.g. `0.25` of 200 = 50 items). |
+| `min_items` / `max_items` | `12` / `60` | Lower and upper bounds on selected items per reel. |
+| `photo_duration` | `3.5` | Seconds per photo. |
+| `video_clip_duration` | `5.0` | Maximum seconds per video clip. |
+| `llm_base_url` | `""` | Optional OpenAI-compatible base URL (e.g. `https://generativelanguage.googleapis.com/v1beta/openai` or `http://192.168.1.10:11434/v1`). |
+| `llm_api_key` | `""` | Optional API key for the vision LLM. |
+| `llm_model` | `""` | Vision model name (e.g. `gemini-2.5-flash`, `gpt-4o-mini`, `qwen2.5vl`). |
+| `llm_min_score` | `5` | Minimum 1–10 score required to include a photo (hire cars/receipts typically score 1–2). |
+| `llm_batch_size` | `10` | Thumbnails sent per LLM call. |
+| `tz` | `UTC` | IANA timezone identifier. |

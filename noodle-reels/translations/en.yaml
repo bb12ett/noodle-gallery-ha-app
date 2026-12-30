@@ -1,0 +1,76 @@
+configuration:
+  noodle_url:
+    name: Noodle Gallery URL
+    description: Base URL of your Noodle Gallery or Immich server (e.g. http://192.168.1.50:2283). Do not use localhost.
+  api_key:
+    name: API Key
+    description: API key generated in Noodle Gallery under Account Settings -> API Keys.
+  output_album_name:
+    name: Output Album Name
+    description: Album in Noodle Gallery where finished highlight reels are uploaded.
+  output_location:
+    name: Output Location
+    description: Folder under /media or /share where rendered MP4 reels are saved.
+  music_folder:
+    name: Music Folder
+    description: Optional folder under /media or /share containing background music tracks (MP3/M4A/FLAC/WAV/OGG).
+  schedule_enabled:
+    name: Enable Daily Schedule
+    description: Automatically check for new albums/months/years and build reels every day.
+  schedule_time:
+    name: Daily Run Time (HH:MM)
+    description: Local 24-hour time for the daily run (e.g. 03:00).
+  run_on_start:
+    name: Run Immediately on Start
+    description: Trigger a highlight-reel pass as soon as the app starts (great for testing).
+  generate_albums:
+    name: Generate Album Reels
+    description: Build highlight reels for albums meeting the minimum asset count.
+  generate_monthly:
+    name: Generate Monthly Recap
+    description: Build a highlight reel for the previous calendar month.
+  generate_yearly:
+    name: Generate Yearly Recap
+    description: Build a highlight reel for the previous calendar year.
+  min_album_assets:
+    name: Minimum Album Size
+    description: Skip albums with fewer than this many photos/videos.
+  include_albums:
+    name: Include Albums Only
+    description: Optional allowlist of exact album names to process. Leave empty for all qualifying albums.
+  exclude_albums:
+    name: Exclude Albums
+    description: Album names to skip (the output album is always skipped automatically).
+  target_ratio:
+    name: Selection Ratio
+    description: Proportion of photos/videos to pick (0.25 = 50 items from a 200-photo trip).
+  min_items:
+    name: Minimum Items per Reel
+    description: Lower bound for how many items go into each reel.
+  max_items:
+    name: Maximum Items per Reel
+    description: Upper bound for how many items go into each reel.
+  photo_duration:
+    name: Photo Duration (seconds)
+    description: Seconds each photo is shown on screen.
+  video_clip_duration:
+    name: Video Clip Duration (seconds)
+    description: Maximum seconds trimmed from each selected video.
+  llm_base_url:
+    name: Vision LLM Base URL (Optional)
+    description: OpenAI-compatible API base URL used to filter out hire car inspections, receipts, screenshots, and blurry shots while keeping normal pool/beach photos.
+  llm_api_key:
+    name: Vision LLM API Key (Optional)
+    description: API key for the vision LLM endpoint.
+  llm_model:
+    name: Vision LLM Model (Optional)
+    description: Model name supporting image inputs (e.g. gemini-2.5-flash, gpt-4o-mini, qwen2.5vl).
+  llm_min_score:
+    name: Minimum LLM Score (1-10)
+    description: Photos scored below this are skipped (junk/utility shots usually score 1-2).
+  llm_batch_size:
+    name: LLM Batch Size
+    description: Number of thumbnails sent per vision LLM request.
+  tz:
+    name: Timezone
+    description: IANA timezone identifier (e.g. UTC, Europe/London, America/New_York).

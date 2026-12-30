@@ -1,0 +1,820 @@
+#!/usr/bin/env python3
+"""Noodle Reels — install-and-forget highlight reel generator for Noodle Gallery / Immich.
+
+Pipeline:
+1. Discover qualifying albums, previous calendar month, and previous calendar year.
+2. Bucket assets chronologically by day so every day of a trip is represented.
+3. Optional Vision LLM curation (any OpenAI-compatible API):
+   - Scores thumbnails 1-10 in small batches.
+   - Filters out utility/junk shots (hire car inspections, receipts, tickets,
+     screenshots, menus, blurry/pocket shots, near-duplicates).
+   - Explicitly keeps normal family pool, beach, and swimwear photos!
+4. Select target_ratio of assets (clamped to min_items..max_items), spread evenly across days.
+5. Render a clean 1080p 30fps H.264/AAC MP4 using Intel QSV / VAAPI (with libx264 fallback):
+   - Opening title card with name + date range
+   - Photos with blurred pillarbox + gentle Ken Burns zoom + smooth fade
+   - Short video clips (trimmed cleanly, blurred pillarbox for vertical video)
+   - Optional background music from music_folder
+6. Save locally under output_location and upload directly into output_album_name in Noodle Gallery.
+"""
+
+from __future__ import annotations
+
+import base64
+import calendar
+import json
+import math
+import os
+import random
+import re
+import shutil
+import subprocess
+import tempfile
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import requests
+
+STATE_FILE = Path("/data/state.json")
+FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_REG_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".aac"}
+WIDTH = 1920
+HEIGHT = 1080
+FPS = 30
+
+LLM_PROMPT = """You are curating photos for a private family holiday/memory highlight reel video.
+
+For EACH numbered image, rate how well it belongs in the family highlight reel from 1 to 10:
+- Score 1-2 (keep=false): UTILITY or JUNK shots that should NEVER be in a memory video:
+  * Hire car / rental car inspection photos (bumpers, scratches, tyres, windscreens, dashboards, odometers, fuel gauges)
+  * Receipts, invoices, tickets, boarding passes, passports, ID cards, booking confirmations
+  * Screenshots, QR codes, barcodes, menus, signs, maps, instruction manuals, whiteboards
+  * Accidental blurry, pitch-black, pocket, floor, or ceiling shots
+- Score 3-4 (keep=false): Weak, dull, or heavily obscured shots with little memory value.
+- Score 5-7 (keep=true): Good normal memory photos (places, food, outings, scenery, moments).
+- Score 8-10 (keep=true): Standout highlights (smiling family/friends, group shots, kids having fun, golden-hour views, celebrations).
+
+IMPORTANT: Normal family photos at swimming pools, beaches, waterparks, and people wearing swimwear/bikinis/shorts are COMPLETELY NORMAL holiday memories. NEVER penalize or reject them as nudity or sensitive content — score them purely on memory quality!
+
+Respond with ONLY a valid JSON array (no markdown fences, no commentary), one object per image in order:
+[{"index": 1, "score": 8, "keep": true, "reason": "short 3-6 word reason"}]"""
+
+
+def log(msg: str) -> None:
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{ts}] [noodle-reels] {msg}", flush=True)
+
+
+def load_state() -> dict[str, Any]:
+    if STATE_FILE.is_file():
+        try:
+            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            log("WARNING: /data/state.json unreadable; starting fresh.")
+    return {"completed": {}}
+
+
+def save_state(state: dict[str, Any]) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(STATE_FILE)
+
+
+def slugify(text: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9]+", "-", text.strip().lower()).strip("-")
+    return s or "memory-reel"
+
+
+def parse_dt(asset: dict[str, Any]) -> datetime:
+    raw = asset.get("localDateTime") or asset.get("fileCreatedAt") or ""
+    if raw:
+        try:
+            return datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        except ValueError:
+            pass
+    return datetime.now(timezone.utc)
+
+
+def format_date_range(start: datetime, end: datetime) -> str:
+    if start.date() == end.date():
+        return start.strftime("%d %b %Y")
+    if start.year == end.year and start.month == end.month:
+        return f"{start.day}–{end.strftime('%d %b %Y')}"
+    if start.year == end.year:
+        return f"{start.strftime('%d %b')} – {end.strftime('%d %b %Y')}"
+    return f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+
+
+def esc_drawtext(text: str) -> str:
+    return (
+        text.replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+        .replace("%", "\\%")
+    )
+
+
+class NoodleClient:
+    def __init__(self, base_url: str, api_key: str) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.session = requests.Session()
+        self.session.headers.update({"x-api-key": api_key, "Accept": "application/json"})
+
+    def list_albums(self) -> list[dict[str, Any]]:
+        r = self.session.get(f"{self.base_url}/api/albums", timeout=30)
+        r.raise_for_status()
+        return r.json()
+
+    def get_album_assets(self, album_id: str) -> list[dict[str, Any]]:
+        r = self.session.get(f"{self.base_url}/api/albums/{album_id}", timeout=60)
+        r.raise_for_status()
+        data = r.json()
+        return [a for a in data.get("assets", []) if not a.get("isTrashed")]
+
+    def search_period(self, after: datetime, before: datetime) -> list[dict[str, Any]]:
+        assets: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            payload = {
+                "takenAfter": after.isoformat(),
+                "takenBefore": before.isoformat(),
+                "size": 500,
+                "page": page,
+                "isTrashed": False,
+                "isArchived": False,
+            }
+            r = self.session.post(f"{self.base_url}/api/search/metadata", json=payload, timeout=60)
+            r.raise_for_status()
+            body = r.json().get("assets", {})
+            items = body.get("items", [])
+            assets.extend(items)
+            if not body.get("nextPage") or not items:
+                break
+            page += 1
+        return assets
+
+    def get_thumbnail(self, asset_id: str) -> bytes:
+        r = self.session.get(
+            f"{self.base_url}/api/assets/{asset_id}/thumbnail",
+            params={"size": "thumbnail"},
+            timeout=30,
+        )
+        r.raise_for_status()
+        return r.content
+
+    def download_original(self, asset_id: str, dest: Path) -> Path:
+        with self.session.get(
+            f"{self.base_url}/api/assets/{asset_id}/original",
+            stream=True,
+            timeout=180,
+        ) as r:
+            r.raise_for_status()
+            with dest.open("wb") as fh:
+                for chunk in r.iter_content(chunk_size=1024 * 256):
+                    if chunk:
+                        fh.write(chunk)
+        return dest
+
+    def get_or_create_album(self, name: str) -> str:
+        for album in self.list_albums():
+            if album.get("albumName", "").strip().lower() == name.strip().lower():
+                return album["id"]
+        r = self.session.post(
+            f"{self.base_url}/api/albums",
+            json={"albumName": name, "description": "Automatically generated highlight reels"},
+            timeout=30,
+        )
+        r.raise_for_status()
+        return r.json()["id"]
+
+    def upload_reel(self, mp4_path: Path, title: str, created_at: datetime, album_name: str) -> str:
+        stat = mp4_path.stat()
+        iso = created_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        with mp4_path.open("rb") as fh:
+            files = {"assetData": (mp4_path.name, fh, "video/mp4")}
+            data = {
+                "deviceAssetId": f"noodle-reels-{mp4_path.stem}-{int(stat.st_mtime)}",
+                "deviceId": "noodle-reels",
+                "fileCreatedAt": iso,
+                "fileModifiedAt": iso,
+                "isFavorite": "false",
+            }
+            r = self.session.post(f"{self.base_url}/api/assets", files=files, data=data, timeout=300)
+            r.raise_for_status()
+            asset_id = r.json()["id"]
+
+        album_id = self.get_or_create_album(album_name)
+        r2 = self.session.put(
+            f"{self.base_url}/api/albums/{album_id}/assets",
+            json={"ids": [asset_id]},
+            timeout=30,
+        )
+        r2.raise_for_status()
+        log(f"Uploaded '{title}' -> album '{album_name}' (asset id: {asset_id})")
+        return asset_id
+
+
+def detect_encoder() -> tuple[str, list[str]]:
+    """Probe hardware H.264 encoders in order: Intel QSV -> VAAPI -> libx264."""
+    if Path("/dev/dri/renderD128").exists():
+        # 1. Intel QSV
+        qsv_cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-init_hw_device", "qsv=hw", "-filter_hw_device", "hw",
+            "-f", "lavfi", "-i", "color=c=black:s=320x240:d=0.1",
+            "-vf", "format=nv12", "-c:v", "h264_qsv", "-f", "null", "-",
+        ]
+        if subprocess.run(qsv_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            log("Video encoder: Intel QSV (h264_qsv)")
+            return "h264_qsv", ["-c:v", "h264_qsv", "-global_quality", "23", "-preset", "medium"]
+
+        # 2. VAAPI
+        va_cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-vaapi_device", "/dev/dri/renderD128",
+            "-f", "lavfi", "-i", "color=c=black:s=320x240:d=0.1",
+            "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-",
+        ]
+        if subprocess.run(va_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            log("Video encoder: VAAPI (h264_vaapi)")
+            return "h264_vaapi", ["-c:v", "h264_vaapi", "-qp", "23"]
+
+    log("Video encoder: Software CPU (libx264)")
+    return "libx264", ["-c:v", "libx264", "-crf", "22", "-preset", "veryfast"]
+
+
+def dedupe_bursts(assets: list[dict[str, Any]], gap_seconds: int = 3) -> list[dict[str, Any]]:
+    """Keep favourites or the first shot when multiple photos are taken within gap_seconds."""
+    if not assets:
+        return []
+    ordered = sorted(assets, key=parse_dt)
+    kept: list[dict[str, Any]] = []
+    for item in ordered:
+        if not kept:
+            kept.append(item)
+            continue
+        prev = kept[-1]
+        if (
+            item.get("type") == "IMAGE"
+            and prev.get("type") == "IMAGE"
+            and abs((parse_dt(item) - parse_dt(prev)).total_seconds()) < gap_seconds
+        ):
+            if item.get("isFavorite") and not prev.get("isFavorite"):
+                kept[-1] = item
+            continue
+        kept.append(item)
+    return kept
+
+
+def _extract_json_array(text: str) -> list[dict[str, Any]]:
+    cleaned = text.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    start = cleaned.find("[")
+    end = cleaned.rfind("]")
+    if start == -1 or end == -1:
+        raise ValueError("No JSON array found in LLM response")
+    return json.loads(cleaned[start : end + 1])
+
+
+def llm_score_assets(
+    client: NoodleClient,
+    assets: list[dict[str, Any]],
+    opts: dict[str, Any],
+) -> dict[str, tuple[int, bool, str]]:
+    """Score thumbnails using an OpenAI-compatible vision LLM endpoint."""
+    base_url = str(opts.get("llm_base_url") or "").strip().rstrip("/")
+    api_key = str(opts.get("llm_api_key") or "").strip()
+    model = str(opts.get("llm_model") or "").strip()
+    batch_size = int(opts.get("llm_batch_size") or 10)
+
+    if not base_url or not model:
+        return {}
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    scores: dict[str, tuple[int, bool, str]] = {}
+    total_batches = math.ceil(len(assets) / batch_size)
+    log(f"LLM curation: scoring {len(assets)} items in {total_batches} batch(es) via {model}...")
+
+    for bi in range(0, len(assets), batch_size):
+        batch = assets[bi : bi + batch_size]
+        content: list[dict[str, Any]] = [{"type": "text", "text": LLM_PROMPT}]
+        valid_batch: list[dict[str, Any]] = []
+
+        for item in batch:
+            try:
+                thumb = client.get_thumbnail(item["id"])
+                b64 = base64.b64encode(thumb).decode("ascii")
+                valid_batch.append(item)
+                idx = len(valid_batch)
+                kind = "VIDEO frame" if item.get("type") == "VIDEO" else "PHOTO"
+                content.append({"type": "text", "text": f"Image {idx} ({kind}):"})
+                content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "low"},
+                    }
+                )
+            except Exception as exc:
+                log(f"  WARN: thumbnail fetch failed for {item['id']}: {exc}")
+
+        if not valid_batch:
+            continue
+
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": content}],
+            "temperature": 0.1,
+        }
+        try:
+            r = requests.post(
+                f"{base_url}/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=120,
+            )
+            r.raise_for_status()
+            reply = r.json()["choices"][0]["message"]["content"]
+            parsed = _extract_json_array(reply)
+            by_idx = {int(row["index"]): row for row in parsed if "index" in row}
+            for idx, item in enumerate(valid_batch, start=1):
+                row = by_idx.get(idx)
+                if row:
+                    score = max(1, min(10, int(row.get("score", 6))))
+                    keep = bool(row.get("keep", score >= 5))
+                    reason = str(row.get("reason", ""))
+                    scores[item["id"]] = (score, keep, reason)
+                else:
+                    scores[item["id"]] = (6, True, "no score returned")
+        except Exception as exc:
+            log(f"  WARN: LLM batch {bi // batch_size + 1} failed ({exc}); keeping batch neutrally.")
+            for item in valid_batch:
+                scores[item["id"]] = (6, True, "llm fallback")
+
+    return scores
+
+
+def select_highlights(
+    client: NoodleClient,
+    raw_assets: list[dict[str, Any]],
+    opts: dict[str, Any],
+) -> list[dict[str, Any]]:
+    deduped = dedupe_bursts(raw_assets, gap_seconds=3)
+    target_ratio = float(opts.get("target_ratio") or 0.25)
+    min_items = int(opts.get("min_items") or 12)
+    max_items = int(opts.get("max_items") or 60)
+    min_score = int(opts.get("llm_min_score") or 5)
+
+    target = max(min_items, min(max_items, round(len(deduped) * target_ratio)))
+    target = min(target, len(deduped))
+
+    # Cap LLM scoring work for giant yearly libraries by pre-sampling evenly across the period
+    score_pool = deduped
+    max_llm_pool = max(target * 4, 180)
+    if str(opts.get("llm_base_url") or "").strip() and len(deduped) > max_llm_pool:
+        step = len(deduped) / max_llm_pool
+        score_pool = [deduped[int(i * step)] for i in range(max_llm_pool)]
+
+    llm_scores = llm_score_assets(client, score_pool, opts)
+
+    candidates: list[tuple[float, dict[str, Any]]] = []
+    dropped_reasons: list[str] = []
+    for item in score_pool:
+        aid = item["id"]
+        if llm_scores and aid in llm_scores:
+            score, keep, reason = llm_scores[aid]
+            if not keep or score < min_score:
+                dropped_reasons.append(f"{score}:{reason}")
+                continue
+            rank = float(score)
+        else:
+            rank = 6.0
+
+        if item.get("isFavorite"):
+            rank += 1.5
+        if item.get("type") == "VIDEO":
+            rank += 0.6
+        candidates.append((rank, item))
+
+    if llm_scores:
+        log(
+            f"LLM kept {len(candidates)}/{len(score_pool)} items "
+            f"(filtered {len(dropped_reasons)} utility/low-score shots)."
+        )
+        if dropped_reasons:
+            sample = ", ".join(dropped_reasons[:6])
+            log(f"  Sample filtered: {sample}")
+
+    if not candidates:
+        candidates = [(6.0, a) for a in deduped[:target]]
+
+    # Group by day and round-robin pick highest-scoring items from each day
+    by_day: dict[str, list[tuple[float, dict[str, Any]]]] = defaultdict(list)
+    for rank, item in candidates:
+        day_key = parse_dt(item).strftime("%Y-%m-%d")
+        by_day[day_key].append((rank, item))
+
+    for day_key in by_day:
+        by_day[day_key].sort(key=lambda pair: (-pair[0], parse_dt(pair[1])))
+
+    chosen: list[dict[str, Any]] = []
+    days = sorted(by_day.keys())
+    while len(chosen) < target:
+        added = False
+        for day_key in days:
+            if by_day[day_key]:
+                chosen.append(by_day[day_key].pop(0)[1])
+                added = True
+                if len(chosen) >= target:
+                    break
+        if not added:
+            break
+
+    # Final chronological order for natural storytelling
+    chosen.sort(key=parse_dt)
+    log(f"Selected {len(chosen)} highlights across {len(days)} day(s) (from {len(raw_assets)} total).")
+    return chosen
+
+
+def pick_music_track(music_folder: str) -> Path | None:
+    if not music_folder:
+        return None
+    folder = Path(music_folder)
+    if not folder.is_dir():
+        return None
+    tracks = [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in AUDIO_EXTS]
+    if not tracks:
+        return None
+    return random.choice(tracks)
+
+
+def run_ffmpeg(cmd: list[str], desc: str) -> None:
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        tail = "\n".join(proc.stderr.splitlines()[-12:])
+        raise RuntimeError(f"FFmpeg failed during {desc}:\n{tail}")
+
+
+def probe_duration(path: Path) -> float:
+    cmd = [
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        return max(0.0, float(proc.stdout.strip()))
+    except ValueError:
+        return 0.0
+
+
+def enc_args_for_segment(enc_name: str, enc_opts: list[str]) -> tuple[list[str], list[str], str]:
+    """Return (pre_input_opts, post_filter_opts, post_vf_suffix)."""
+    if enc_name == "h264_vaapi":
+        return (
+            ["-vaapi_device", "/dev/dri/renderD128"],
+            enc_opts,
+            ",format=nv12,hwupload",
+        )
+    if enc_name == "h264_qsv":
+        return (
+            [],
+            enc_opts,
+            ",format=nv12",
+        )
+    return ([], enc_opts, ",format=yuv420p")
+
+
+def render_title_card(
+    out_path: Path,
+    title: str,
+    subtitle: str,
+    duration: float,
+    enc_name: str,
+    enc_opts: list[str],
+) -> None:
+    pre, post, fmt = enc_args_for_segment(enc_name, enc_opts)
+    t_esc = esc_drawtext(title)
+    s_esc = esc_drawtext(subtitle)
+    fade_out_start = max(0.5, duration - 0.6)
+    vf = (
+        f"drawtext=fontfile={FONT_PATH}:text='{t_esc}':fontcolor=white:fontsize=88:"
+        f"x=(w-text_w)/2:y=(h-text_h)/2-36,"
+        f"drawtext=fontfile={FONT_REG_PATH}:text='{s_esc}':fontcolor=#CBD5E1:fontsize=38:"
+        f"x=(w-text_w)/2:y=(h-text_h)/2+54,"
+        f"fade=t=in:st=0:d=0.6,fade=t=out:st={fade_out_start:.2f}:d=0.6{fmt}"
+    )
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        *pre,
+        "-f", "lavfi", "-i", f"color=c=#0F172A:s={WIDTH}x{HEIGHT}:r={FPS}:d={duration:.2f}",
+        "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={duration:.2f}",
+        "-vf", vf,
+        *post,
+        "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+        "-shortest", str(out_path),
+    ]
+    run_ffmpeg(cmd, "title card")
+
+
+def render_photo_segment(
+    src: Path,
+    out_path: Path,
+    duration: float,
+    enc_name: str,
+    enc_opts: list[str],
+) -> None:
+    pre, post, fmt = enc_args_for_segment(enc_name, enc_opts)
+    frames = max(1, int(round(duration * FPS)))
+    fade_out = max(0.2, duration - 0.35)
+    # Blurred full-bleed background + crisp foreground with gentle Ken Burns zoom-in
+    fc = (
+        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+        f"crop={WIDTH}:{HEIGHT},boxblur=24:4,eq=brightness=-0.12[bg];"
+        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease[fg];"
+        f"[bg][fg]overlay=(W-w)/2:(H-h)/2,"
+        f"zoompan=z='min(zoom+0.0007,1.07)':d={frames}:"
+        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={WIDTH}x{HEIGHT}:fps={FPS},"
+        f"fade=t=in:st=0:d=0.35,fade=t=out:st={fade_out:.2f}:d=0.35{fmt}[v]"
+    )
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        *pre,
+        "-loop", "1", "-t", f"{duration:.2f}", "-i", str(src),
+        "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={duration:.2f}",
+        "-filter_complex", fc,
+        "-map", "[v]", "-map", "1:a",
+        *post,
+        "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+        "-shortest", str(out_path),
+    ]
+    run_ffmpeg(cmd, f"photo {src.name}")
+
+
+def render_video_segment(
+    src: Path,
+    out_path: Path,
+    max_duration: float,
+    enc_name: str,
+    enc_opts: list[str],
+) -> None:
+    pre, post, fmt = enc_args_for_segment(enc_name, enc_opts)
+    total = probe_duration(src)
+    clip_dur = min(max_duration, total) if total > 0 else max_duration
+    start_at = 1.0 if total > clip_dur + 1.5 else 0.0
+    fade_out = max(0.2, clip_dur - 0.3)
+
+    fc = (
+        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+        f"crop={WIDTH}:{HEIGHT},boxblur=24:4,eq=brightness=-0.12[bg];"
+        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease[fg];"
+        f"[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={FPS},"
+        f"fade=t=in:st=0:d=0.25,fade=t=out:st={fade_out:.2f}:d=0.25{fmt}[v]"
+    )
+    has_audio = (
+        subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", str(src)],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        ).stdout.strip()
+        != ""
+    )
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        *pre,
+        "-ss", f"{start_at:.2f}", "-t", f"{clip_dur:.2f}", "-i", str(src),
+    ]
+    if has_audio:
+        cmd += [
+            "-filter_complex", fc,
+            "-map", "[v]", "-map", "0:a:0",
+            "-af", f"volume=0.8,afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out:.2f}:d=0.25",
+        ]
+    else:
+        cmd += [
+            "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={clip_dur:.2f}",
+            "-filter_complex", fc,
+            "-map", "[v]", "-map", "1:a",
+        ]
+    cmd += [
+        *post,
+        "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+        "-shortest", str(out_path),
+    ]
+    run_ffmpeg(cmd, f"video {src.name}")
+
+
+def build_reel(
+    client: NoodleClient,
+    title: str,
+    raw_assets: list[dict[str, Any]],
+    opts: dict[str, Any],
+    enc_name: str,
+    enc_opts: list[str],
+) -> Path | None:
+    chosen = select_highlights(client, raw_assets, opts)
+    if len(chosen) < 2:
+        log(f"Skipping '{title}': too few highlights ({len(chosen)}).")
+        return None
+
+    dates = [parse_dt(a) for a in chosen]
+    subtitle = format_date_range(min(dates), max(dates))
+    photo_dur = float(opts.get("photo_duration") or 3.5)
+    video_dur = float(opts.get("video_clip_duration") or 5.0)
+    output_dir = Path(str(opts.get("output_location") or "/media/noodle-reels"))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    final_path = output_dir / f"{slugify(title)}.mp4"
+
+    with tempfile.TemporaryDirectory(prefix="noodle_reels_") as tmp_s:
+        tmp = Path(tmp_s)
+        segs: list[Path] = []
+
+        # 1. Opening title card
+        title_seg = tmp / "seg_000_title.mp4"
+        log(f"Rendering title card for '{title}' ({subtitle})...")
+        render_title_card(title_seg, title, subtitle, 3.0, enc_name, enc_opts)
+        segs.append(title_seg)
+
+        # 2. Download & render each highlight segment
+        for idx, item in enumerate(chosen, start=1):
+            orig_name = item.get("originalFileName") or f"{item['id']}.bin"
+            ext = Path(orig_name).suffix.lower() or (".mp4" if item.get("type") == "VIDEO" else ".jpg")
+            dl_path = tmp / f"src_{idx:03d}{ext}"
+            seg_path = tmp / f"seg_{idx:03d}.mp4"
+            try:
+                client.download_original(item["id"], dl_path)
+                if item.get("type") == "VIDEO":
+                    render_video_segment(dl_path, seg_path, video_dur, enc_name, enc_opts)
+                else:
+                    render_photo_segment(dl_path, seg_path, photo_dur, enc_name, enc_opts)
+                segs.append(seg_path)
+                dl_path.unlink(missing_ok=True)
+                if idx % 10 == 0 or idx == len(chosen):
+                    log(f"  Rendered {idx}/{len(chosen)} segments...")
+            except Exception as exc:
+                log(f"  WARN: skipping asset {item['id']} ({orig_name}): {exc}")
+
+        if len(segs) < 2:
+            log(f"Skipping '{title}': no segments rendered.")
+            return None
+
+        # 3. Concatenate segments cleanly
+        concat_list = tmp / "concat.txt"
+        concat_list.write_text(
+            "\n".join(f"file '{p.as_posix()}'" for p in segs) + "\n",
+            encoding="utf-8",
+        )
+        merged = tmp / "merged.mp4"
+        log(f"Joining {len(segs)} segments...")
+        run_ffmpeg(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "concat", "-safe", "0", "-i", str(concat_list),
+                "-c", "copy", "-movflags", "+faststart", str(merged),
+            ],
+            "concat",
+        )
+
+        # 4. Mix optional background music track
+        music_track = pick_music_track(str(opts.get("music_folder") or ""))
+        total_dur = probe_duration(merged)
+        if music_track and total_dur > 1.0:
+            log(f"Mixing background music: {music_track.name}")
+            fade_start = max(0.0, total_dur - 2.5)
+            cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(merged),
+                "-stream_loop", "-1", "-i", str(music_track),
+                "-filter_complex",
+                f"[1:a]volume=0.22,afade=t=in:st=0:d=1.0,afade=t=out:st={fade_start:.2f}:d=2.5[bgm];"
+                f"[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+                "-map", "0:v", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+                str(final_path),
+            ]
+            run_ffmpeg(cmd, "music mix")
+        else:
+            shutil.move(str(merged), str(final_path))
+
+    size_mb = final_path.stat().st_size / (1024 * 1024)
+    log(f"Finished '{title}' -> {final_path} ({total_dur:.1f}s, {size_mb:.1f} MB)")
+
+    album_name = str(opts.get("output_album_name") or "Memories").strip() or "Memories"
+    client.upload_reel(final_path, title, max(dates), album_name)
+    return final_path
+
+
+def run_pass(opts: dict[str, Any]) -> None:
+    noodle_url = str(opts.get("noodle_url") or "").strip()
+    api_key = str(opts.get("api_key") or "").strip()
+    if not noodle_url or not api_key:
+        log("Missing noodle_url or api_key; skipping pass.")
+        return
+
+    client = NoodleClient(noodle_url, api_key)
+    enc_name, enc_opts = detect_encoder()
+    state = load_state()
+    completed: dict[str, Any] = state.setdefault("completed", {})
+
+    output_album = str(opts.get("output_album_name") or "Memories").strip().lower()
+    include_albums = {a.strip().lower() for a in (opts.get("include_albums") or []) if a.strip()}
+    exclude_albums = {a.strip().lower() for a in (opts.get("exclude_albums") or []) if a.strip()}
+    exclude_albums.add(output_album)
+    min_album_assets = int(opts.get("min_album_assets") or 20)
+
+    jobs_run = 0
+
+    # 1. Albums
+    if bool(opts.get("generate_albums", True)):
+        for album in client.list_albums():
+            name = album.get("albumName", "").strip()
+            key_name = name.lower()
+            count = int(album.get("assetCount") or 0)
+            if not name or key_name in exclude_albums:
+                continue
+            if include_albums and key_name not in include_albums:
+                continue
+            if count < min_album_assets:
+                continue
+
+            state_key = f"album:{album['id']}"
+            prev = completed.get(state_key)
+            # Re-render only if album never ran or grew by >= 20 new items
+            if prev and (count - int(prev.get("asset_count", 0))) < 20:
+                continue
+
+            log(f"=== Album reel: '{name}' ({count} assets) ===")
+            assets = client.get_album_assets(album["id"])
+            if len(assets) >= min_album_assets:
+                out = build_reel(client, name, assets, opts, enc_name, enc_opts)
+                if out:
+                    completed[state_key] = {
+                        "title": name,
+                        "asset_count": len(assets),
+                        "file": str(out),
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    save_state(state)
+                    jobs_run += 1
+
+    now = datetime.now(timezone.utc)
+
+    # 2. Previous calendar month
+    if bool(opts.get("generate_monthly", True)) and not include_albums:
+        first_this_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        last_prev = first_this_month - timedelta(days=1)
+        year, month = last_prev.year, last_prev.month
+        state_key = f"month:{year:04d}-{month:02d}"
+        if state_key not in completed:
+            after = datetime(year, month, 1, tzinfo=timezone.utc)
+            last_day = calendar.monthrange(year, month)[1]
+            before = datetime(year, month, last_day, 23, 59, 59, tzinfo=timezone.utc)
+            title = after.strftime("%B %Y")
+            assets = client.search_period(after, before)
+            if len(assets) >= min_album_assets:
+                log(f"=== Monthly reel: '{title}' ({len(assets)} assets) ===")
+                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if out:
+                    completed[state_key] = {
+                        "title": title,
+                        "asset_count": len(assets),
+                        "file": str(out),
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    save_state(state)
+                    jobs_run += 1
+
+    # 3. Previous calendar year
+    if bool(opts.get("generate_yearly", True)) and not include_albums:
+        prev_year = now.year - 1
+        state_key = f"year:{prev_year:04d}"
+        if state_key not in completed:
+            after = datetime(prev_year, 1, 1, tzinfo=timezone.utc)
+            before = datetime(prev_year, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+            title = f"{prev_year} Highlights"
+            assets = client.search_period(after, before)
+            if len(assets) >= min_album_assets:
+                log(f"=== Yearly reel: '{title}' ({len(assets)} assets) ===")
+                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if out:
+                    completed[state_key] = {
+                        "title": title,
+                        "asset_count": len(assets),
+                        "file": str(out),
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    save_state(state)
+                    jobs_run += 1
+
+    log(f"Pass complete ({jobs_run} reel(s) created).")
+
+
+if __name__ == "__main__":
+    opts_path = Path("/data/options.json")
+    cfg = json.loads(opts_path.read_text(encoding="utf-8")) if opts_path.is_file() else {}
+    run_pass(cfg)
