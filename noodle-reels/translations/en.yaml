@@ -20,6 +20,12 @@ configuration:
   max_reels_per_run:
     name: Max Reels per Run
     description: Cap how many new highlight reels are rendered in a single pass so Day 1 doesn't overload your server.
+  notify_service:
+    name: Home Assistant Notify Service (Optional)
+    description: Send a push notification when a new highlight reel is ready (e.g. notify.mobile_app_your_phone or notify.notify_all).
+  notify_click_url:
+    name: Notification Tap URL (Optional)
+    description: Link opened when tapping the notification. Defaults to your Noodle Gallery URL.
   output_location:
     name: Output Location
     description: Folder under /media or /share where rendered MP4 reels are saved.

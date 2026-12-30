@@ -6,6 +6,7 @@ url: https://github.com/bb12ett/noodle-gallery-ha-app
 startup: application
 boot: auto
 init: true
+homeassistant_api: true
 arch:
   - amd64
   - aarch64
@@ -32,6 +33,8 @@ options:
   archive_uploaded: true
   retention_days: 30
   max_reels_per_run: 3
+  notify_service: ""
+  notify_click_url: ""
   output_location: /media/noodle-reels
   music_folder: /media/memories-music
   schedule_enabled: true
@@ -81,6 +84,8 @@ schema:
   archive_uploaded: bool
   retention_days: int(0,3650)
   max_reels_per_run: int(1,50)
+  notify_service: str?
+  notify_click_url: str?
   output_location: match(^/(media|share)(/.*)?$)
   music_folder: match(^/(media|share)(/.*)?$)?
   schedule_enabled: bool

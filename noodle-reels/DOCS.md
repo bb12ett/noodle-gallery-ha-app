@@ -55,6 +55,8 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `archive_uploaded` | `true` | Archive uploaded reels so they live only in `Memories` and stay off your main timeline. |
 | `retention_days` | `30` | Auto-delete unsaved reels after X days (`0` to keep forever). Favourite ❤️, unarchive, or add to another album to keep a reel permanently. |
 | `max_reels_per_run` | `3` | Maximum new reels rendered per scheduled pass. |
+| `notify_service` | `""` | Optional HA notify service (e.g. `notify.mobile_app_your_phone`) sent when a new reel is ready. |
+| `notify_click_url` | `""` | Optional URL opened when tapping the notification (defaults to `noodle_url`). |
 | `output_location` | `/media/noodle-reels` | Local/NAS folder where rendered MP4s are saved. |
 | `music_folder` | `/media/memories-music` | Optional folder of `.mp3`/`.m4a`/`.flac`/`.wav`/`.ogg` tracks for background music. |
 | `schedule_enabled` | `true` | Run automatically once a day at `schedule_time`. |

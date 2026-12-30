@@ -691,6 +691,53 @@ def render_video_segment(
     run_ffmpeg(cmd, f"video {src.name}")
 
 
+def send_ha_notification(
+    title: str,
+    subtitle: str,
+    album_name: str,
+    retention_days: int,
+    opts: dict[str, Any],
+) -> None:
+    """Send an optional Home Assistant push notification when a new reel is ready."""
+    service = str(opts.get("notify_service") or "").strip()
+    token = os.environ.get("SUPERVISOR_TOKEN", "").strip()
+    if not service or not token:
+        return
+
+    svc_name = service.split(".", 1)[1] if service.startswith("notify.") else service
+    click_url = str(opts.get("notify_click_url") or opts.get("noodle_url") or "").strip()
+
+    expiry = (
+        f" Saved in '{album_name}' for {retention_days} days — favourite it to keep forever."
+        if retention_days > 0
+        else f" Saved in '{album_name}'."
+    )
+    payload: dict[str, Any] = {
+        "title": f"New Memory Reel: {title}",
+        "message": f"{subtitle}.{expiry}",
+    }
+    if click_url:
+        payload["data"] = {
+            "url": click_url,
+            "clickAction": click_url,
+            "tag": f"noodle-reels-{slugify(title)}",
+        }
+
+    try:
+        r = requests.post(
+            f"http://supervisor/core/api/services/notify/{svc_name}",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=15,
+        )
+        if r.ok:
+            log(f"Sent HA notification via notify.{svc_name} for '{title}'.")
+        else:
+            log(f"WARN: HA notification failed ({r.status_code}): {r.text[:160]}")
+    except Exception as exc:
+        log(f"WARN: HA notification error: {exc}")
+
+
 def build_reel(
     client: NoodleClient,
     title: str,
@@ -787,10 +834,13 @@ def build_reel(
     log(f"Finished '{title}' -> {final_path} ({total_dur:.1f}s, {size_mb:.1f} MB)")
 
     uploaded_id: str | None = None
+    album_name = str(opts.get("output_album_name") or "Memories").strip() or "Memories"
     if bool(opts.get("upload_to_gallery", True)):
-        album_name = str(opts.get("output_album_name") or "Memories").strip() or "Memories"
         archive = bool(opts.get("archive_uploaded", True))
         uploaded_id = client.upload_reel(final_path, title, max(dates), album_name, archive=archive)
+
+    retention_days = int(opts.get("retention_days") if opts.get("retention_days") is not None else 30)
+    send_ha_notification(title, subtitle, album_name, retention_days, opts)
     return final_path, uploaded_id
 
 
