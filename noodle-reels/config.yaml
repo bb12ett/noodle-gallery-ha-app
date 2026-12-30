@@ -70,6 +70,7 @@ options:
   max_items: 60
   photo_duration: 3.5
   video_clip_duration: 5.0
+  orientation: portrait
   llm_base_url: ""
   llm_api_key: ""
   llm_model: ""
@@ -123,6 +124,7 @@ schema:
   max_items: int(10,200)
   photo_duration: float(1.5,10.0)
   video_clip_duration: float(2.0,15.0)
+  orientation: list(portrait|landscape)
   llm_base_url: str?
   llm_api_key: password?
   llm_model: str?

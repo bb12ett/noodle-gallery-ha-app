@@ -130,7 +130,10 @@ configuration:
     description: Seconds each photo is shown on screen.
   video_clip_duration:
     name: Video Clip Duration (seconds)
-    description: Maximum seconds trimmed from each selected video.
+    description: Maximum seconds trimmed from each selected video (background music automatically ducks under video audio).
+  orientation:
+    name: Video Orientation
+    description: Portrait (1080x1920, ideal for phones) or Landscape (1920x1080, ideal for TVs).
   llm_base_url:
     name: Vision LLM Base URL (Optional)
     description: OpenAI-compatible API base URL used to filter out hire car inspections, receipts, screenshots, and blurry shots while keeping normal pool/beach photos.

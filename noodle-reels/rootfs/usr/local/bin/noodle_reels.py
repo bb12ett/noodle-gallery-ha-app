@@ -30,6 +30,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
+import time
 from collections import defaultdict
 import statistics
 from datetime import date, datetime, timedelta, timezone
@@ -121,6 +123,18 @@ def format_date_range(start: datetime, end: datetime) -> str:
     if start.year == end.year:
         return f"{start.strftime('%d %b')} – {end.strftime('%d %b %Y')}"
     return f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+
+
+def get_dimensions(opts: dict[str, Any]) -> tuple[int, int]:
+    if str(opts.get("orientation") or "portrait").lower() == "landscape":
+        return 1920, 1080
+    return 1080, 1920
+
+
+def wrap_title(title: str, width: int) -> str:
+    max_chars = 16 if width < 1400 else 28
+    lines = textwrap.wrap(title.strip(), width=max_chars) or [title.strip()]
+    return "\n".join(lines[:3])
 
 
 def esc_drawtext(text: str) -> str:
@@ -415,39 +429,108 @@ def llm_score_assets(
             "messages": [{"role": "user", "content": content}],
             "temperature": 0.1,
         }
-        try:
-            r = requests.post(
-                f"{base_url}/chat/completions",
-                headers=headers,
-                json=payload,
-                timeout=120,
-            )
-            r.raise_for_status()
-            reply = r.json()["choices"][0]["message"]["content"]
-            parsed = _extract_json_array(reply)
-            by_idx = {int(row["index"]): row for row in parsed if "index" in row}
-            for idx, item in enumerate(valid_batch, start=1):
-                row = by_idx.get(idx)
-                if row:
-                    score = max(1, min(10, int(row.get("score", 6))))
-                    keep = bool(row.get("keep", score >= 5))
-                    reason = str(row.get("reason", ""))
-                    scores[item["id"]] = (score, keep, reason)
-                else:
-                    scores[item["id"]] = (6, True, "no score returned")
-        except Exception as exc:
-            log(f"  WARN: LLM batch {bi // batch_size + 1} failed ({exc}); keeping batch neutrally.")
+        success = False
+        for attempt in range(2):
+            try:
+                r = requests.post(
+                    f"{base_url}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                    timeout=45,
+                )
+                r.raise_for_status()
+                reply = r.json()["choices"][0]["message"]["content"]
+                parsed = _extract_json_array(reply)
+                by_idx = {int(row["index"]): row for row in parsed if "index" in row}
+                for idx, item in enumerate(valid_batch, start=1):
+                    row = by_idx.get(idx)
+                    if row:
+                        score = max(1, min(10, int(row.get("score", 6))))
+                        keep = bool(row.get("keep", score >= 5))
+                        reason = str(row.get("reason", ""))
+                        scores[item["id"]] = (score, keep, reason)
+                    else:
+                        scores[item["id"]] = (6, True, "no score returned")
+                success = True
+                break
+            except Exception as exc:
+                if attempt == 0:
+                    time.sleep(2.0)
+                    continue
+                log(f"  WARN: LLM batch {bi // batch_size + 1} failed ({exc}); keeping batch neutrally.")
+        if not success:
             for item in valid_batch:
                 scores[item["id"]] = (6, True, "llm fallback")
 
     return scores
 
 
+def llm_name_trip(
+    raw_assets: list[dict[str, Any]],
+    fallback_title: str,
+    sample_reasons: list[str],
+    opts: dict[str, Any],
+) -> str:
+    """Use the configured LLM to generate a natural, accurate trip title (e.g. 'Canaries & Madeira Cruise 2025')."""
+    base_url = str(opts.get("llm_base_url") or "").strip().rstrip("/")
+    api_key = str(opts.get("llm_api_key") or "").strip()
+    model = str(opts.get("llm_model") or "").strip()
+    if not base_url or not model:
+        return fallback_title
+
+    place_counts: dict[str, int] = defaultdict(int)
+    country_counts: dict[str, int] = defaultdict(int)
+    for asset in raw_assets:
+        exif = asset.get("exifInfo") or {}
+        c = exif.get("city") or exif.get("state")
+        co = exif.get("country")
+        if c:
+            place_counts[str(c).strip()] += 1
+        if co:
+            country_counts[str(co).strip()] += 1
+
+    dates = [parse_dt(a) for a in raw_assets]
+    date_span = format_date_range(min(dates), max(dates))
+    top_cities = ", ".join(f"{k} ({v})" for k, v in sorted(place_counts.items(), key=lambda kv: -kv[1])[:12])
+    top_countries = ", ".join(f"{k} ({v})" for k, v in sorted(country_counts.items(), key=lambda kv: -kv[1])[:6])
+    reasons_txt = "; ".join(r for r in sample_reasons[:18] if r)
+
+    prompt = (
+        f"Give a short, natural, accurate title (2-5 words, including the year) for this private family trip/holiday.\n"
+        f"Dates: {date_span}\n"
+        f"Cities/places seen in GPS: {top_cities or 'unknown'}\n"
+        f"Countries: {top_countries or 'unknown'}\n"
+        f"Sample photo notes: {reasons_txt or 'none'}\n"
+        f"Rules:\n"
+        f"- If multiple islands/ports like Tenerife/Gran Canaria/Lanzarote/Fuerteventura/Madeira/Funchal appear, call it e.g. 'Canaries & Madeira Cruise 2025' or 'Canary Islands 2025' (NOT 'Spain Road Trip').\n"
+        f"- Only use the word 'Road Trip' if it truly looks like driving between cities inland; otherwise prefer 'Holiday', 'Cruise', 'Weekend', or just the place name + year.\n"
+        f"- Respond with ONLY the plain title text, no quotes or markdown."
+    )
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        r = requests.post(
+            f"{base_url}/chat/completions",
+            headers=headers,
+            json={"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.2},
+            timeout=25,
+        )
+        r.raise_for_status()
+        title = r.json()["choices"][0]["message"]["content"].strip().strip('"').strip("'").splitlines()[0].strip()
+        if 3 <= len(title) <= 48:
+            log(f"Smart LLM title: '{fallback_title}' -> '{title}'")
+            return title
+    except Exception as exc:
+        log(f"  WARN: LLM naming failed ({exc}); keeping '{fallback_title}'.")
+    return fallback_title
+
+
 def select_highlights(
     client: NoodleClient,
     raw_assets: list[dict[str, Any]],
     opts: dict[str, Any],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[str]]:
     deduped = dedupe_bursts(raw_assets, gap_seconds=3)
     target_ratio = float(opts.get("target_ratio") or 0.25)
     min_items = int(opts.get("min_items") or 12)
@@ -457,17 +540,23 @@ def select_highlights(
     target = max(min_items, min(max_items, round(len(deduped) * target_ratio)))
     target = min(target, len(deduped))
 
-    # Cap LLM scoring work for giant yearly libraries by pre-sampling evenly across the period
+    # Cap LLM scoring work for giant yearly libraries while ensuring videos are always included
     score_pool = deduped
     max_llm_pool = max(target * 4, 180)
     if str(opts.get("llm_base_url") or "").strip() and len(deduped) > max_llm_pool:
-        step = len(deduped) / max_llm_pool
-        score_pool = [deduped[int(i * step)] for i in range(max_llm_pool)]
+        vids = [a for a in deduped if a.get("type") == "VIDEO"]
+        imgs = [a for a in deduped if a.get("type") != "VIDEO"]
+        keep_vids = vids[: min(len(vids), 40)]
+        img_budget = max_llm_pool - len(keep_vids)
+        step = len(imgs) / max(1, img_budget)
+        sampled_imgs = [imgs[int(i * step)] for i in range(min(len(imgs), img_budget))]
+        score_pool = sorted(keep_vids + sampled_imgs, key=parse_dt)
 
     llm_scores = llm_score_assets(client, score_pool, opts)
 
     candidates: list[tuple[float, dict[str, Any]]] = []
     dropped_reasons: list[str] = []
+    kept_reasons: list[str] = []
     for item in score_pool:
         aid = item["id"]
         if llm_scores and aid in llm_scores:
@@ -475,6 +564,8 @@ def select_highlights(
             if not keep or score < min_score:
                 dropped_reasons.append(f"{score}:{reason}")
                 continue
+            if reason and reason not in ("no score returned", "llm fallback"):
+                kept_reasons.append(reason)
             rank = float(score)
         else:
             rank = 6.0
@@ -482,7 +573,7 @@ def select_highlights(
         if item.get("isFavorite"):
             rank += 1.5
         if item.get("type") == "VIDEO":
-            rank += 0.6
+            rank += 1.2
         candidates.append((rank, item))
 
     if llm_scores:
@@ -497,16 +588,31 @@ def select_highlights(
     if not candidates:
         candidates = [(6.0, a) for a in deduped[:target]]
 
-    # Group by day and round-robin pick highest-scoring items from each day
+    # Reserve up to ~30% of slots for best videos so reels feel alive with motion & sound
+    vid_cands = sorted(
+        [c for c in candidates if c[1].get("type") == "VIDEO"],
+        key=lambda pair: (-pair[0], parse_dt(pair[1])),
+    )
+    img_cands = [c for c in candidates if c[1].get("type") != "VIDEO"]
+
+    chosen: list[dict[str, Any]] = []
+    chosen_ids: set[str] = set()
+    vid_quota = min(len(vid_cands), max(2, round(target * 0.3))) if vid_cands else 0
+    for _, v in vid_cands[:vid_quota]:
+        chosen.append(v)
+        chosen_ids.add(v["id"])
+
+    # Fill remaining slots round-robin across every day so all days appear evenly
     by_day: dict[str, list[tuple[float, dict[str, Any]]]] = defaultdict(list)
-    for rank, item in candidates:
+    for rank, item in img_cands + vid_cands[vid_quota:]:
+        if item["id"] in chosen_ids:
+            continue
         day_key = parse_dt(item).strftime("%Y-%m-%d")
         by_day[day_key].append((rank, item))
 
     for day_key in by_day:
         by_day[day_key].sort(key=lambda pair: (-pair[0], parse_dt(pair[1])))
 
-    chosen: list[dict[str, Any]] = []
     days = sorted(by_day.keys())
     while len(chosen) < target:
         added = False
@@ -519,10 +625,13 @@ def select_highlights(
         if not added:
             break
 
-    # Final chronological order for natural storytelling
     chosen.sort(key=parse_dt)
-    log(f"Selected {len(chosen)} highlights across {len(days)} day(s) (from {len(raw_assets)} total).")
-    return chosen
+    vid_count = sum(1 for a in chosen if a.get("type") == "VIDEO")
+    log(
+        f"Selected {len(chosen)} highlights ({len(chosen) - vid_count} photos, {vid_count} videos) "
+        f"across {len(days)} day(s) (from {len(raw_assets)} total)."
+    )
+    return chosen, kept_reasons
 
 
 def pick_music_track(music_folder: str) -> Path | None:
@@ -573,29 +682,51 @@ def enc_args_for_segment(enc_name: str, enc_opts: list[str]) -> tuple[list[str],
     return ([], enc_opts, ",format=yuv420p")
 
 
+def synthesize_ambient_music(out_path: Path, duration: float) -> Path:
+    """Generate a gentle, warm ambient chord bed when music_folder is empty."""
+    d = max(5.0, duration)
+    expr = (
+        "0.12*sin(2*PI*130.81*t)+0.10*sin(2*PI*164.81*t)+0.09*sin(2*PI*196.00*t)"
+        "+0.07*sin(2*PI*246.94*t)+0.05*sin(2*PI*293.66*t)"
+    )
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", f"aevalsrc='{expr}|{expr}':s=48000:d={d:.2f}",
+        "-af", f"lowpass=f=700,tremolo=f=0.18:d=0.35,afade=t=in:st=0:d=2.0,afade=t=out:st={max(0.0, d - 3.0):.2f}:d=3.0",
+        "-c:a", "aac", "-b:a", "128k", str(out_path),
+    ]
+    run_ffmpeg(cmd, "ambient music synthesis")
+    return out_path
+
+
 def render_title_card(
     out_path: Path,
     title: str,
     subtitle: str,
     duration: float,
+    width: int,
+    height: int,
     enc_name: str,
     enc_opts: list[str],
 ) -> None:
     pre, post, fmt = enc_args_for_segment(enc_name, enc_opts)
-    t_esc = esc_drawtext(title)
+    wrapped = wrap_title(title, width)
+    t_esc = esc_drawtext(wrapped)
     s_esc = esc_drawtext(subtitle)
+    title_fs = 76 if width < 1400 else 86
+    sub_fs = 34 if width < 1400 else 38
     fade_out_start = max(0.5, duration - 0.6)
     vf = (
-        f"drawtext=fontfile={FONT_PATH}:text='{t_esc}':fontcolor=white:fontsize=88:"
-        f"x=(w-text_w)/2:y=(h-text_h)/2-36,"
-        f"drawtext=fontfile={FONT_REG_PATH}:text='{s_esc}':fontcolor=#CBD5E1:fontsize=38:"
-        f"x=(w-text_w)/2:y=(h-text_h)/2+54,"
+        f"drawtext=fontfile={FONT_PATH}:text='{t_esc}':fontcolor=white:fontsize={title_fs}:"
+        f"line_spacing=18:text_align=C:x=(w-text_w)/2:y=(h-text_h)/2-48,"
+        f"drawtext=fontfile={FONT_REG_PATH}:text='{s_esc}':fontcolor=#CBD5E1:fontsize={sub_fs}:"
+        f"x=(w-text_w)/2:y=(h/2)+120,"
         f"fade=t=in:st=0:d=0.6,fade=t=out:st={fade_out_start:.2f}:d=0.6{fmt}"
     )
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         *pre,
-        "-f", "lavfi", "-i", f"color=c=#0F172A:s={WIDTH}x{HEIGHT}:r={FPS}:d={duration:.2f}",
+        "-f", "lavfi", "-i", f"color=c=#0F172A:s={width}x{height}:r={FPS}:d={duration:.2f}",
         "-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={duration:.2f}",
         "-vf", vf,
         *post,
@@ -609,20 +740,26 @@ def render_photo_segment(
     src: Path,
     out_path: Path,
     duration: float,
+    width: int,
+    height: int,
+    zoom_in: bool,
     enc_name: str,
     enc_opts: list[str],
 ) -> None:
     pre, post, fmt = enc_args_for_segment(enc_name, enc_opts)
     frames = max(1, int(round(duration * FPS)))
     fade_out = max(0.2, duration - 0.35)
-    # Blurred full-bleed background + crisp foreground with gentle Ken Burns zoom-in
+    # Render Ken Burns at 2x resolution first to eliminate FFmpeg zoompan 1px stair-step jitter!
+    z_w, z_h = width * 2, height * 2
+    z_expr = f"1.0+0.07*(on/{frames})" if zoom_in else f"1.07-0.07*(on/{frames})"
     fc = (
-        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
-        f"crop={WIDTH}:{HEIGHT},boxblur=24:4,eq=brightness=-0.12[bg];"
-        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease[fg];"
-        f"[bg][fg]overlay=(W-w)/2:(H-h)/2,"
-        f"zoompan=z='min(zoom+0.0007,1.07)':d={frames}:"
-        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={WIDTH}x{HEIGHT}:fps={FPS},"
+        f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},boxblur=24:4,eq=brightness=-0.12[bg];"
+        f"[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease[fg];"
+        f"[bg][fg]overlay=(W-w)/2:(H-h)/2,scale={z_w}:{z_h}:flags=lanczos,"
+        f"zoompan=z='{z_expr}':d={frames}:"
+        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={z_w}x{z_h}:fps={FPS},"
+        f"scale={width}:{height}:flags=lanczos,"
         f"fade=t=in:st=0:d=0.35,fade=t=out:st={fade_out:.2f}:d=0.35{fmt}[v]"
     )
     cmd = [
@@ -643,6 +780,8 @@ def render_video_segment(
     src: Path,
     out_path: Path,
     max_duration: float,
+    width: int,
+    height: int,
     enc_name: str,
     enc_opts: list[str],
 ) -> None:
@@ -653,9 +792,9 @@ def render_video_segment(
     fade_out = max(0.2, clip_dur - 0.3)
 
     fc = (
-        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
-        f"crop={WIDTH}:{HEIGHT},boxblur=24:4,eq=brightness=-0.12[bg];"
-        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease[fg];"
+        f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},boxblur=24:4,eq=brightness=-0.12[bg];"
+        f"[0:v]scale={width}:{height}:force_original_aspect_ratio=decrease[fg];"
         f"[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={FPS},"
         f"fade=t=in:st=0:d=0.25,fade=t=out:st={fade_out:.2f}:d=0.25{fmt}[v]"
     )
@@ -675,7 +814,7 @@ def render_video_segment(
         cmd += [
             "-filter_complex", fc,
             "-map", "[v]", "-map", "0:a:0",
-            "-af", f"volume=0.8,afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out:.2f}:d=0.25",
+            "-af", f"volume=1.0,afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out:.2f}:d=0.25",
         ]
     else:
         cmd += [
@@ -745,12 +884,17 @@ def build_reel(
     opts: dict[str, Any],
     enc_name: str,
     enc_opts: list[str],
+    smart_name: bool = False,
 ) -> tuple[Path, str | None] | None:
-    chosen = select_highlights(client, raw_assets, opts)
+    chosen, kept_reasons = select_highlights(client, raw_assets, opts)
     if len(chosen) < 2:
         log(f"Skipping '{title}': too few highlights ({len(chosen)}).")
         return None
 
+    if smart_name:
+        title = llm_name_trip(raw_assets, title, kept_reasons, opts)
+
+    width, height = get_dimensions(opts)
     dates = [parse_dt(a) for a in chosen]
     subtitle = format_date_range(min(dates), max(dates))
     photo_dur = float(opts.get("photo_duration") or 3.5)
@@ -763,13 +907,11 @@ def build_reel(
         tmp = Path(tmp_s)
         segs: list[Path] = []
 
-        # 1. Opening title card
         title_seg = tmp / "seg_000_title.mp4"
-        log(f"Rendering title card for '{title}' ({subtitle})...")
-        render_title_card(title_seg, title, subtitle, 3.0, enc_name, enc_opts)
+        log(f"Rendering title card for '{title}' ({subtitle}, {width}x{height})...")
+        render_title_card(title_seg, title, subtitle, 3.0, width, height, enc_name, enc_opts)
         segs.append(title_seg)
 
-        # 2. Download & render each highlight segment
         for idx, item in enumerate(chosen, start=1):
             orig_name = item.get("originalFileName") or f"{item['id']}.bin"
             ext = Path(orig_name).suffix.lower() or (".mp4" if item.get("type") == "VIDEO" else ".jpg")
@@ -778,9 +920,9 @@ def build_reel(
             try:
                 client.download_original(item["id"], dl_path)
                 if item.get("type") == "VIDEO":
-                    render_video_segment(dl_path, seg_path, video_dur, enc_name, enc_opts)
+                    render_video_segment(dl_path, seg_path, video_dur, width, height, enc_name, enc_opts)
                 else:
-                    render_photo_segment(dl_path, seg_path, photo_dur, enc_name, enc_opts)
+                    render_photo_segment(dl_path, seg_path, photo_dur, width, height, (idx % 2 == 1), enc_name, enc_opts)
                 segs.append(seg_path)
                 dl_path.unlink(missing_ok=True)
                 if idx % 10 == 0 or idx == len(chosen):
@@ -792,7 +934,6 @@ def build_reel(
             log(f"Skipping '{title}': no segments rendered.")
             return None
 
-        # 3. Concatenate segments cleanly
         concat_list = tmp / "concat.txt"
         concat_list.write_text(
             "\n".join(f"file '{p.as_posix()}'" for p in segs) + "\n",
@@ -809,24 +950,28 @@ def build_reel(
             "concat",
         )
 
-        # 4. Mix optional background music track
-        music_track = pick_music_track(str(opts.get("music_folder") or ""))
         total_dur = probe_duration(merged)
+        music_track = pick_music_track(str(opts.get("music_folder") or ""))
+        if not music_track and total_dur > 1.0:
+            log("No tracks found in music_folder — using built-in ambient music bed.")
+            music_track = synthesize_ambient_music(tmp / "ambient.m4a", total_dur)
         if music_track and total_dur > 1.0:
-            log(f"Mixing background music: {music_track.name}")
+            log(f"Mixing background music with video ducking: {music_track.name}")
             fade_start = max(0.0, total_dur - 2.5)
             cmd = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-i", str(merged),
                 "-stream_loop", "-1", "-i", str(music_track),
                 "-filter_complex",
-                f"[1:a]volume=0.22,afade=t=in:st=0:d=1.0,afade=t=out:st={fade_start:.2f}:d=2.5[bgm];"
-                f"[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+                f"[1:a]volume=0.30,afade=t=in:st=0:d=1.2,afade=t=out:st={fade_start:.2f}:d=2.5[bgm];"
+                f"[0:a]asplit=2[orig_sc][orig_mix];"
+                f"[bgm][orig_sc]sidechaincompress=threshold=0.02:ratio=6:attack=120:release=500[bgm_ducked];"
+                f"[orig_mix][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]",
                 "-map", "0:v", "-map", "[aout]",
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
                 str(final_path),
             ]
-            run_ffmpeg(cmd, "music mix")
+            run_ffmpeg(cmd, "music mix with ducking")
         else:
             shutil.move(str(merged), str(final_path))
 
@@ -1003,7 +1148,7 @@ def detect_trips(
         if len(trip_assets) < min_assets:
             continue
 
-        # Name trip smartly (supports multi-city road trips!)
+        # Smart fallback title (avoid repetitive 'United Kingdom Road Trip 2026')
         place_counts: dict[str, int] = defaultdict(int)
         country_counts: dict[str, int] = defaultdict(int)
         for asset in trip_assets:
@@ -1014,18 +1159,14 @@ def detect_trips(
                 place_counts[str(place).strip()] += 1
             if country:
                 country_counts[str(country).strip()] += 1
-        major_places = [p for p, c in sorted(place_counts.items(), key=lambda kv: -kv[1]) if c >= 3]
-        if len(major_places) >= 3 and country_counts:
-            top_country = max(country_counts.items(), key=lambda kv: kv[1])[0]
-            title = f"{top_country} Road Trip {start_day.year}"
-        elif len(major_places) == 2:
-            title = f"{major_places[0]} & {major_places[1]} {start_day.year}"
-        elif place_counts:
-            top_place = max(place_counts.items(), key=lambda kv: kv[1])[0]
-            title = f"{top_place} {start_day.year}"
+        top_places = [p for p, _ in sorted(place_counts.items(), key=lambda kv: -kv[1])]
+        if len(top_places) >= 2:
+            title = f"{top_places[0]} & {top_places[1]} {start_day.strftime('%b %Y')}"
+        elif top_places:
+            title = f"{top_places[0]} {start_day.strftime('%b %Y')}"
         elif country_counts:
             top_country = max(country_counts.items(), key=lambda kv: kv[1])[0]
-            title = f"{top_country} {start_day.year}"
+            title = f"{top_country} {start_day.strftime('%b %Y')}"
         else:
             title = f"Trip {start_day.strftime('%b %Y')}"
 
@@ -1209,7 +1350,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             if _at_limit():
                 continue
             log(f"=== Trip reel: '{trip['title']}' ({trip['start']} to {trip['end']}, {len(trip['assets'])} assets) ===")
-            res = build_reel(client, trip["title"], trip["assets"], opts, enc_name, enc_opts)
+            res = build_reel(client, trip["title"], trip["assets"], opts, enc_name, enc_opts, smart_name=True)
             if res:
                 _record(state_key, trip["title"], len(trip["assets"]), res)
 

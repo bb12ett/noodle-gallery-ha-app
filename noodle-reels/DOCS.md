@@ -89,7 +89,8 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `target_ratio` | `0.25` | Fraction of items to select per reel (e.g. `0.25` of 200 = 50 items). |
 | `min_items` / `max_items` | `12` / `60` | Lower and upper bounds on selected items per reel. |
 | `photo_duration` | `3.5` | Seconds per photo. |
-| `video_clip_duration` | `5.0` | Maximum seconds per video clip. |
+| `video_clip_duration` | `5.0` | Maximum seconds per video clip (music ducks automatically under video audio). |
+| `orientation` | `portrait` | `portrait` (`1080×1920`, phone-first) or `landscape` (`1920×1080`). |
 | `llm_base_url` | `""` | Optional OpenAI-compatible base URL (e.g. `https://generativelanguage.googleapis.com/v1beta/openai` or `http://192.168.1.10:11434/v1`). |
 | `llm_api_key` | `""` | Optional API key for the vision LLM. |
 | `llm_model` | `""` | Vision model name (e.g. `gemini-2.5-flash`, `gpt-4o-mini`, `qwen2.5vl`). |
