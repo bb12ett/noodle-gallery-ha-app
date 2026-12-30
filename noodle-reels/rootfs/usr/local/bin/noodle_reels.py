@@ -56,7 +56,7 @@ FONT_REG_PATH = _find_font([
     "/usr/share/fonts/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ])
-AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".aac"}
+AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".aac", ".opus"}
 WIDTH = 1920
 HEIGHT = 1080
 FPS = 30
@@ -952,9 +952,6 @@ def build_reel(
 
         total_dur = probe_duration(merged)
         music_track = pick_music_track(str(opts.get("music_folder") or ""))
-        if not music_track and total_dur > 1.0:
-            log("No tracks found in music_folder — using built-in ambient music bed.")
-            music_track = synthesize_ambient_music(tmp / "ambient.m4a", total_dur)
         if music_track and total_dur > 1.0:
             log(f"Mixing background music with video ducking: {music_track.name}")
             fade_start = max(0.0, total_dur - 2.5)
@@ -973,6 +970,7 @@ def build_reel(
             ]
             run_ffmpeg(cmd, "music mix with ducking")
         else:
+            log("No music tracks found in music_folder — rendering with natural clip audio only.")
             shutil.move(str(merged), str(final_path))
 
     size_mb = final_path.stat().st_size / (1024 * 1024)

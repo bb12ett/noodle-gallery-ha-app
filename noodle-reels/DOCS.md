@@ -58,7 +58,7 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `notify_service` | `""` | Optional HA notify service (e.g. `notify.mobile_app_your_phone`) sent when a new reel is ready. |
 | `notify_click_url` | `""` | Optional URL opened when tapping the notification (defaults to `noodle_url`). |
 | `output_location` | `/media/noodle-reels` | Local/NAS folder where rendered MP4s are saved. |
-| `music_folder` | `/media/memories-music` | Optional folder of `.mp3`/`.m4a`/`.flac`/`.wav`/`.ogg` tracks for background music. |
+| `music_folder` | `/media/memories-music` | Optional folder of `.mp3`/`.m4a`/`.opus`/`.flac`/`.wav`/`.ogg` tracks for background music. |
 | `schedule_enabled` | `true` | Run automatically once a day at `schedule_time`. |
 | `schedule_time` | `"03:00"` | Daily 24-hour run time (`HH:MM`). |
 | `run_on_start` | `false` | Run one pass immediately when the app starts (useful for testing). |
