@@ -38,8 +38,21 @@ from typing import Any
 import requests
 
 STATE_FILE = Path("/data/state.json")
-FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FONT_REG_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+def _find_font(candidates: list[str]) -> str:
+    for p in candidates:
+        if Path(p).is_file():
+            return p
+    return candidates[0]
+
+
+FONT_PATH = _find_font([
+    "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+])
+FONT_REG_PATH = _find_font([
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+])
 AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".aac"}
 WIDTH = 1920
 HEIGHT = 1080
