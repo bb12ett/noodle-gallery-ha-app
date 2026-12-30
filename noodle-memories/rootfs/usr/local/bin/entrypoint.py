@@ -175,11 +175,11 @@ def main() -> None:
     env["IMMICH_MEMORIES_AUTOMATION__DAILY_AT"] = str(opts.get("schedule_daily_at") or "09:00")
 
     upload_to_immich = bool(opts.get("upload_to_immich", False))
-    env["IMMICH_MEMORIES_AUTOMATION__UPLOAD_TO_IMMICH"] = "true" if upload_to_immich else "false"
+    env["IMMICH_MEMORIES_UPLOAD__ENABLED"] = "true" if upload_to_immich else "false"
 
     album_name = str(opts.get("output_album_name") or "").strip()
     if album_name:
-        env["IMMICH_MEMORIES_AUTOMATION__ALBUM_NAME"] = album_name
+        env["IMMICH_MEMORIES_UPLOAD__ALBUM_NAME"] = album_name
 
     for item in opts.get("env_vars") or []:
         key = str(item.get("key") or "").strip()
