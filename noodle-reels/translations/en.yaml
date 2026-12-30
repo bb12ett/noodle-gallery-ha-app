@@ -44,6 +44,15 @@ configuration:
   generate_albums:
     name: Generate Album Reels
     description: Build highlight reels for albums meeting the minimum asset count.
+  generate_holidays:
+    name: Generate Holiday Reels
+    description: Automatically build reels for Christmas, New Year, Easter, Halloween, Valentine's Day, and Bonfire Night when photos exist.
+  generate_seasons:
+    name: Generate Seasonal Reels
+    description: Automatically build Spring, Summer, Autumn, and Winter highlight reels after each season ends.
+  generate_events:
+    name: Generate Big Event Days
+    description: Auto-detect high-volume days (3x+ normal photo count) such as birthdays, weddings, parties, or days out.
   generate_weekly:
     name: Generate Weekly Recap
     description: Build a highlight reel for the previous Monday–Sunday week when enough photos/videos exist.
@@ -56,9 +65,21 @@ configuration:
   generate_people:
     name: Generate Person Reels
     description: Automatically build yearly highlight reels for each named person in Noodle Gallery.
+  generate_together:
+    name: Generate Couple / Family Reel
+    description: Automatically build a yearly highlight reel featuring your top named people together in the same photos.
   generate_pets:
     name: Generate Pet Reel
     description: Automatically build a yearly highlight reel of pets using Noodle Gallery smart search.
+  generate_favourites:
+    name: Generate Best Of Favourites
+    description: Automatically build a yearly reel from your favourited photos and videos.
+  generate_throwbacks:
+    name: Generate Multi-Year Throwbacks
+    description: Automatically build an "On This Week" throwback reel spanning previous years.
+  generate_themes:
+    name: Generate Smart Theme Reels
+    description: Automatically build yearly reels for Beach & Sea, Food & Dining, Sunsets & Skies, and Concerts & Nights Out.
   min_album_assets:
     name: Minimum Album Size
     description: Skip albums with fewer than this many photos/videos.

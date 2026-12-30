@@ -40,11 +40,18 @@ options:
   trip_min_days: 2
   trip_max_gap_days: 2
   generate_albums: true
-  generate_monthly: true
+  generate_holidays: true
+  generate_seasons: true
+  generate_events: true
   generate_weekly: true
+  generate_monthly: true
   generate_yearly: true
   generate_people: true
+  generate_together: true
   generate_pets: true
+  generate_favourites: true
+  generate_throwbacks: true
+  generate_themes: true
   min_album_assets: 20
   min_week_assets: 10
   min_person_assets: 20
@@ -78,11 +85,18 @@ schema:
   trip_min_days: int(1,14)
   trip_max_gap_days: int(1,7)
   generate_albums: bool
-  generate_monthly: bool
+  generate_holidays: bool
+  generate_seasons: bool
+  generate_events: bool
   generate_weekly: bool
+  generate_monthly: bool
   generate_yearly: bool
   generate_people: bool
+  generate_together: bool
   generate_pets: bool
+  generate_favourites: bool
+  generate_throwbacks: bool
+  generate_themes: bool
   min_album_assets: int(5,500)
   min_week_assets: int(5,200)
   min_person_assets: int(5,500)

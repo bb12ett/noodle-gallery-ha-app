@@ -7,13 +7,17 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 ## How It Works
 
 1. **Discovers memories automatically (zero human input):**
-   - **Trips** (auto-detected from GPS away from `home_latitude`/`home_longitude` — e.g. `Salou 2026`, no manual albums needed!).
+   - **Trips & Road Trips** (auto-detected from GPS away from home — e.g. `Salou 2026`, `France Road Trip 2026`).
+   - **Holidays & Special Days** (Christmas, New Year, Valentine's Day, Easter, Halloween, Bonfire Night).
+   - **Seasons** (`Spring`, `Summer`, `Autumn`, `Winter` once each season ends).
+   - **Big Event / Burst Days** (days with 3×+ your normal photo volume — catches birthdays, weddings, parties, concerts).
    - **Albums** (any manual album with at least `min_album_assets` items).
-   - **Previous week** (e.g. `Week of 21 Dec 2026` — Mon–Sun).
-   - **Previous month** (e.g. `November 2026`).
-   - **Previous year** recap.
-   - **People** (each named person in Noodle Gallery, e.g. `Louisa 2026`).
-   - **Pets** (auto-found via Noodle Gallery smart search for dogs/cats/pets, e.g. `Pets 2026`).
+   - **Weekly, Monthly & Yearly** recaps.
+   - **People & Together** (individual reels per named person + couple/group reels when people appear together).
+   - **Pets** (smart search for dogs/cats/pets).
+   - **Best Of Favourites** (yearly favourites-only reel).
+   - **Throwbacks** ("On This Week" across previous years).
+   - **Smart Themes** (`Beach & Sea`, `Food & Dining`, `Sunsets & Skies`, `Concerts & Nights Out`).
 2. **Curates smartly (optional Vision LLM):**
    - If you configure `llm_base_url`, `llm_api_key`, and `llm_model` (any OpenAI-compatible endpoint such as Gemini, OpenAI, OpenRouter, or Ollama), thumbnails are scored in batches.
    - Utility/junk shots are **filtered out**: hire car inspections, receipts, tickets, boarding passes, screenshots, menus, parking signs, blurry/pocket shots, and near-duplicates.
@@ -59,8 +63,15 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `generate_weekly` | `true` | Create a recap reel for the previous calendar week (Mon–Sun). |
 | `generate_monthly` | `true` | Create a recap reel for the previous calendar month. |
 | `generate_yearly` | `true` | Create a recap reel for the previous calendar year. |
+| `generate_holidays` | `true` | Create reels for Christmas, New Year, Easter, Halloween, Valentine's Day & Bonfire Night. |
+| `generate_seasons` | `true` | Create reels for Spring, Summer, Autumn & Winter once each ends. |
+| `generate_events` | `true` | Auto-detect high-volume burst/event days (birthdays, weddings, parties). |
 | `generate_people` | `true` | Create a yearly highlight reel for each named person in Noodle Gallery. |
+| `generate_together` | `true` | Create a reel of photos featuring your top people together. |
 | `generate_pets` | `true` | Create a yearly pets highlight reel via Noodle Gallery smart search. |
+| `generate_favourites` | `true` | Create a yearly `Best of <Year>` reel from favourited items. |
+| `generate_throwbacks` | `true` | Create an "On This Week" multi-year throwback reel. |
+| `generate_themes` | `true` | Create smart-search theme reels (Beach & Sea, Food & Dining, Sunsets, Concerts). |
 | `min_week_assets` | `10` | Minimum photo/video count required for a weekly reel. |
 | `min_person_assets` | `20` | Minimum photo/video count required for a person reel. |
 | `min_pet_assets` | `15` | Minimum photo/video count required for a pet reel. |

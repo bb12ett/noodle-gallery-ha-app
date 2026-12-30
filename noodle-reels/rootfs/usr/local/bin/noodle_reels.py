@@ -31,7 +31,8 @@ import shutil
 import subprocess
 import tempfile
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+import statistics
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -154,6 +155,7 @@ class NoodleClient:
         before: datetime,
         with_exif: bool = False,
         person_ids: list[str] | None = None,
+        is_favorite: bool | None = None,
     ) -> list[dict[str, Any]]:
         assets: list[dict[str, Any]] = []
         page = 1
@@ -170,6 +172,8 @@ class NoodleClient:
                 payload["withExif"] = True
             if person_ids:
                 payload["personIds"] = person_ids
+            if is_favorite is not None:
+                payload["isFavorite"] = is_favorite
             r = self.session.post(f"{self.base_url}/api/search/metadata", json=payload, timeout=60)
             r.raise_for_status()
             body = r.json().get("assets", {})
@@ -825,16 +829,29 @@ def detect_trips(
         if len(trip_assets) < min_assets:
             continue
 
-        # Name trip from most frequent city (fallback: state, country, or date)
+        # Name trip smartly (supports multi-city road trips!)
         place_counts: dict[str, int] = defaultdict(int)
+        country_counts: dict[str, int] = defaultdict(int)
         for asset in trip_assets:
             exif = asset.get("exifInfo") or {}
-            place = exif.get("city") or exif.get("state") or exif.get("country")
+            place = exif.get("city") or exif.get("state")
+            country = exif.get("country")
             if place:
                 place_counts[str(place).strip()] += 1
-        if place_counts:
+            if country:
+                country_counts[str(country).strip()] += 1
+        major_places = [p for p, c in sorted(place_counts.items(), key=lambda kv: -kv[1]) if c >= 3]
+        if len(major_places) >= 3 and country_counts:
+            top_country = max(country_counts.items(), key=lambda kv: kv[1])[0]
+            title = f"{top_country} Road Trip {start_day.year}"
+        elif len(major_places) == 2:
+            title = f"{major_places[0]} & {major_places[1]} {start_day.year}"
+        elif place_counts:
             top_place = max(place_counts.items(), key=lambda kv: kv[1])[0]
             title = f"{top_place} {start_day.year}"
+        elif country_counts:
+            top_country = max(country_counts.items(), key=lambda kv: kv[1])[0]
+            title = f"{top_country} {start_day.year}"
         else:
             title = f"Trip {start_day.strftime('%b %Y')}"
 
@@ -849,6 +866,90 @@ def detect_trips(
         )
 
     return trips
+
+
+def easter_sunday(year: int) -> date:
+    """Anonymous Gregorian algorithm for Easter Sunday."""
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month, day = divmod(h + l - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+def holiday_windows(year: int) -> list[tuple[str, date, date]]:
+    easter = easter_sunday(year)
+    return [
+        (f"Christmas {year}", date(year, 12, 20), date(year, 12, 27)),
+        (f"New Year {year}", date(year - 1, 12, 31), date(year, 1, 2)),
+        (f"Valentines {year}", date(year, 2, 14), date(year, 2, 14)),
+        (f"Easter {year}", easter - timedelta(days=2), easter + timedelta(days=1)),
+        (f"Halloween {year}", date(year, 10, 29), date(year, 11, 1)),
+        (f"Bonfire Night {year}", date(year, 11, 4), date(year, 11, 6)),
+    ]
+
+
+def completed_seasons(now: datetime) -> list[tuple[str, str, date, date]]:
+    """Return completed seasons for the last ~12 months."""
+    today = now.date()
+    y = today.year
+    candidates = [
+        (f"season:{y - 1}-autumn", f"Autumn {y - 1}", date(y - 1, 9, 1), date(y - 1, 11, 30)),
+        (f"season:{y}-winter", f"Winter {y}", date(y - 1, 12, 1), date(y, 2, calendar.monthrange(y, 2)[1])),
+        (f"season:{y}-spring", f"Spring {y}", date(y, 3, 1), date(y, 5, 31)),
+        (f"season:{y}-summer", f"Summer {y}", date(y, 6, 1), date(y, 8, 31)),
+        (f"season:{y}-autumn", f"Autumn {y}", date(y, 9, 1), date(y, 11, 30)),
+    ]
+    return [c for c in candidates if c[3] < today]
+
+
+def detect_burst_events(
+    assets: list[dict[str, Any]],
+    covered_dates: set[date],
+    min_assets: int = 25,
+) -> list[dict[str, Any]]:
+    """Detect high-volume event days (birthdays, weddings, parties, concerts)."""
+    by_day: dict[date, list[dict[str, Any]]] = defaultdict(list)
+    for asset in assets:
+        by_day[parse_dt(asset).date()].append(asset)
+    if len(by_day) < 5:
+        return []
+    median_day = statistics.median(len(v) for v in by_day.values())
+    threshold = max(min_assets, int(math.ceil(median_day * 3.0)))
+
+    events: list[dict[str, Any]] = []
+    for day, day_assets in sorted(by_day.items()):
+        if day in covered_dates or len(day_assets) < threshold:
+            continue
+        place_counts: dict[str, int] = defaultdict(int)
+        for asset in day_assets:
+            exif = asset.get("exifInfo") or {}
+            place = exif.get("city") or exif.get("state")
+            if place:
+                place_counts[str(place).strip()] += 1
+        label = max(place_counts.items(), key=lambda kv: kv[1])[0] if place_counts else "Event"
+        events.append(
+            {
+                "key": f"event:{day.isoformat()}",
+                "title": f"{label} {day.strftime('%d %b %Y')}",
+                "assets": day_assets,
+            }
+        )
+    return events
+
+
+THEME_QUERIES: list[tuple[str, str, list[str]]] = [
+    ("beach", "Beach & Sea", ["beach", "ocean", "sea"]),
+    ("food", "Food & Dining", ["restaurant meal", "dinner food"]),
+    ("sunset", "Sunsets & Skies", ["sunset", "sunrise sky"]),
+    ("concert", "Concerts & Nights Out", ["concert live music", "nightlife party"]),
+]
 
 
 def run_pass(opts: dict[str, Any]) -> None:
@@ -871,16 +972,23 @@ def run_pass(opts: dict[str, Any]) -> None:
 
     jobs_run = 0
     now = datetime.now(timezone.utc)
+    covered_dates: set[date] = set()
+    gps_assets: list[dict[str, Any]] | None = None
 
-    # 0. Auto-detected GPS trips (looks across current & previous year)
+    def _get_year_assets() -> list[dict[str, Any]]:
+        nonlocal gps_assets
+        if gps_assets is None:
+            lookback_start = datetime(now.year - 1, 1, 1, tzinfo=timezone.utc)
+            log("Scanning library GPS metadata (current & previous year)...")
+            gps_assets = client.search_period(lookback_start, now, with_exif=True)
+        return gps_assets
+
+    # 0. Auto-detected GPS trips & road trips
     home_lat = float(opts.get("home_latitude") or 0.0)
     home_lon = float(opts.get("home_longitude") or 0.0)
     if bool(opts.get("generate_trips", True)) and (home_lat != 0.0 or home_lon != 0.0):
-        lookback_start = datetime(now.year - 1, 1, 1, tzinfo=timezone.utc)
-        log("Scanning library GPS metadata for trips...")
-        gps_assets = client.search_period(lookback_start, now, with_exif=True)
         trips = detect_trips(
-            gps_assets,
+            _get_year_assets(),
             home_lat=home_lat,
             home_lon=home_lon,
             min_distance_km=float(opts.get("trip_min_distance_km") or 50.0),
@@ -890,6 +998,11 @@ def run_pass(opts: dict[str, Any]) -> None:
         )
         log(f"Detected {len(trips)} trip(s): {', '.join(t['title'] for t in trips) or 'none'}")
         for trip in trips:
+            cur = date.fromisoformat(trip["start"])
+            end_d = date.fromisoformat(trip["end"])
+            while cur <= end_d:
+                covered_dates.add(cur)
+                cur += timedelta(days=1)
             if include_albums and trip["title"].lower() not in include_albums:
                 continue
             state_key = trip["key"]
@@ -907,6 +1020,76 @@ def run_pass(opts: dict[str, Any]) -> None:
                 }
                 save_state(state)
                 jobs_run += 1
+
+    # 0b. Holidays & special days
+    if bool(opts.get("generate_holidays", True)) and not include_albums:
+        for hyear in (now.year - 1, now.year):
+            for htitle, hstart, hend in holiday_windows(hyear):
+                if hend >= now.date():
+                    continue
+                cur = hstart
+                while cur <= hend:
+                    covered_dates.add(cur)
+                    cur += timedelta(days=1)
+                state_key = f"holiday:{slugify(htitle)}"
+                if state_key in completed:
+                    continue
+                after = datetime(hstart.year, hstart.month, hstart.day, tzinfo=timezone.utc)
+                before = datetime(hend.year, hend.month, hend.day, 23, 59, 59, tzinfo=timezone.utc)
+                assets = client.search_period(after, before)
+                if len(assets) >= 12:
+                    log(f"=== Holiday reel: '{htitle}' ({len(assets)} assets) ===")
+                    out = build_reel(client, htitle, assets, opts, enc_name, enc_opts)
+                    if out:
+                        completed[state_key] = {
+                            "title": htitle,
+                            "asset_count": len(assets),
+                            "file": str(out),
+                            "created_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                        save_state(state)
+                        jobs_run += 1
+
+    # 0c. Big event / burst days (birthdays, weddings, parties, concerts)
+    if bool(opts.get("generate_events", True)) and not include_albums:
+        events = detect_burst_events(_get_year_assets(), covered_dates, min_assets=25)
+        log(f"Detected {len(events)} burst event day(s).")
+        for ev in events:
+            state_key = ev["key"]
+            if state_key in completed:
+                continue
+            log(f"=== Event reel: '{ev['title']}' ({len(ev['assets'])} assets) ===")
+            out = build_reel(client, ev["title"], ev["assets"], opts, enc_name, enc_opts)
+            if out:
+                completed[state_key] = {
+                    "title": ev["title"],
+                    "asset_count": len(ev["assets"]),
+                    "file": str(out),
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+                save_state(state)
+                jobs_run += 1
+
+    # 0d. Completed seasons (Spring / Summer / Autumn / Winter)
+    if bool(opts.get("generate_seasons", True)) and not include_albums:
+        for state_key, stitle, sstart, send in completed_seasons(now):
+            if state_key in completed:
+                continue
+            after = datetime(sstart.year, sstart.month, sstart.day, tzinfo=timezone.utc)
+            before = datetime(send.year, send.month, send.day, 23, 59, 59, tzinfo=timezone.utc)
+            assets = client.search_period(after, before)
+            if len(assets) >= min_album_assets:
+                log(f"=== Season reel: '{stitle}' ({len(assets)} assets) ===")
+                out = build_reel(client, stitle, assets, opts, enc_name, enc_opts)
+                if out:
+                    completed[state_key] = {
+                        "title": stitle,
+                        "asset_count": len(assets),
+                        "file": str(out),
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    save_state(state)
+                    jobs_run += 1
 
     # 1. Albums
     if bool(opts.get("generate_albums", True)):
@@ -1080,6 +1263,130 @@ def run_pass(opts: dict[str, Any]) -> None:
                         jobs_run += 1
             except Exception as exc:
                 log(f"WARN: Pet reel skipped ({exc})")
+
+    # 6. Couple / Family together reel (top 2 named people appearing together)
+    if bool(opts.get("generate_together", True)) and not include_albums:
+        target_year = now.year - 1 if now.month == 1 else now.year
+        state_key = f"together:{target_year:04d}"
+        prev = completed.get(state_key)
+        if not (prev and prev.get("year_closed")):
+            after = datetime(target_year, 1, 1, tzinfo=timezone.utc)
+            before = datetime(target_year, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+            try:
+                ranked_people: list[tuple[int, dict[str, Any]]] = []
+                for person in client.list_people():
+                    cnt = len(client.search_period(after, before, person_ids=[person["id"]]))
+                    if cnt >= min_person_assets:
+                        ranked_people.append((cnt, person))
+                ranked_people.sort(key=lambda kv: -kv[0])
+                if len(ranked_people) >= 2:
+                    p1, p2 = ranked_people[0][1], ranked_people[1][1]
+                    assets = client.search_period(after, before, person_ids=[p1["id"], p2["id"]])
+                    if len(assets) >= 12 and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 20):
+                        title = f"{p1['name'].strip()} & {p2['name'].strip()} {target_year}"
+                        log(f"=== Together reel: '{title}' ({len(assets)} assets) ===")
+                        out = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                        if out:
+                            completed[state_key] = {
+                                "title": title,
+                                "asset_count": len(assets),
+                                "year_closed": target_year < now.year,
+                                "file": str(out),
+                                "created_at": datetime.now(timezone.utc).isoformat(),
+                            }
+                            save_state(state)
+                            jobs_run += 1
+            except Exception as exc:
+                log(f"WARN: Together reel skipped ({exc})")
+
+    # 7. Best Of Favourites (yearly)
+    if bool(opts.get("generate_favourites", True)) and not include_albums:
+        target_year = now.year - 1 if now.month == 1 else now.year
+        state_key = f"favourites:{target_year:04d}"
+        prev = completed.get(state_key)
+        if not (prev and prev.get("year_closed")):
+            after = datetime(target_year, 1, 1, tzinfo=timezone.utc)
+            before = datetime(target_year, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+            assets = client.search_period(after, before, is_favorite=True)
+            if len(assets) >= 12 and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 15):
+                title = f"Best of {target_year}"
+                log(f"=== Favourites reel: '{title}' ({len(assets)} assets) ===")
+                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if out:
+                    completed[state_key] = {
+                        "title": title,
+                        "asset_count": len(assets),
+                        "year_closed": target_year < now.year,
+                        "file": str(out),
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    save_state(state)
+                    jobs_run += 1
+
+    # 8. Throwbacks ("On This Week" across previous years)
+    if bool(opts.get("generate_throwbacks", True)) and not include_albums:
+        iso_year, iso_week, _ = now.isocalendar()
+        state_key = f"throwback:{iso_year:04d}-W{iso_week:02d}"
+        if state_key not in completed:
+            assets_all: list[dict[str, Any]] = []
+            years_hit: set[int] = set()
+            for dy in range(1, 11):
+                try:
+                    anchor = date(now.year - dy, now.month, min(now.day, calendar.monthrange(now.year - dy, now.month)[1]))
+                except ValueError:
+                    continue
+                after = datetime(anchor.year, anchor.month, anchor.day, tzinfo=timezone.utc) - timedelta(days=4)
+                before = datetime(anchor.year, anchor.month, anchor.day, 23, 59, 59, tzinfo=timezone.utc) + timedelta(days=4)
+                found = client.search_period(after, before)
+                if found:
+                    years_hit.add(anchor.year)
+                    assets_all.extend(found)
+            if len(years_hit) >= 2 and len(assets_all) >= 12:
+                title = f"{now.strftime('%b')} Throwbacks"
+                log(f"=== Throwback reel: '{title}' ({len(assets_all)} assets across {len(years_hit)} years) ===")
+                out = build_reel(client, title, assets_all, opts, enc_name, enc_opts)
+                if out:
+                    completed[state_key] = {
+                        "title": title,
+                        "asset_count": len(assets_all),
+                        "file": str(out),
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    save_state(state)
+                    jobs_run += 1
+
+    # 9. Smart themes (Beach & Sea, Food & Dining, Sunsets & Skies, Concerts & Nights Out)
+    if bool(opts.get("generate_themes", True)) and not include_albums:
+        target_year = now.year - 1 if now.month == 1 else now.year
+        after = datetime(target_year, 1, 1, tzinfo=timezone.utc)
+        before = datetime(target_year, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+        for slug, label, queries in THEME_QUERIES:
+            state_key = f"theme:{slug}:{target_year:04d}"
+            prev = completed.get(state_key)
+            if prev and prev.get("year_closed"):
+                continue
+            try:
+                seen: dict[str, dict[str, Any]] = {}
+                for q in queries:
+                    for a in client.search_smart(q, after, before, size=120):
+                        seen[a["id"]] = a
+                assets = list(seen.values())
+                if len(assets) >= 15 and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 25):
+                    title = f"{label} {target_year}"
+                    log(f"=== Theme reel: '{title}' ({len(assets)} assets) ===")
+                    out = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                    if out:
+                        completed[state_key] = {
+                            "title": title,
+                            "asset_count": len(assets),
+                            "year_closed": target_year < now.year,
+                            "file": str(out),
+                            "created_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                        save_state(state)
+                        jobs_run += 1
+            except Exception as exc:
+                log(f"WARN: Theme reel '{label}' skipped ({exc})")
 
     log(f"Pass complete ({jobs_run} reel(s) created).")
 
