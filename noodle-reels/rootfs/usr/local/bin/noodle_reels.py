@@ -987,6 +987,35 @@ def build_reel(
     return final_path, uploaded_id
 
 
+def sync_missing_reels(client: NoodleClient, state: dict[str, Any], opts: dict[str, Any]) -> None:
+    """When remake_missing is enabled, forget trashed/deleted reels from state.json so they get remade."""
+    if not bool(opts.get("remake_missing", False)):
+        return
+    completed: dict[str, Any] = state.get("completed", {})
+    changed = False
+    for key, rec in list(completed.items()):
+        aid = rec.get("asset_id")
+        if not aid:
+            continue
+        try:
+            asset = client.get_asset(aid)
+        except Exception as exc:
+            log(f"WARN: could not verify asset {aid} for '{rec.get('title', key)}': {exc}")
+            continue
+        if asset is None or asset.get("isTrashed"):
+            log(f"Re-queueing deleted/trashed reel '{rec.get('title', key)}' ({key}).")
+            del completed[key]
+            fp = rec.get("file")
+            if fp and Path(fp).is_file():
+                try:
+                    Path(fp).unlink()
+                except OSError:
+                    pass
+            changed = True
+    if changed:
+        save_state(state)
+
+
 def prune_expired_reels(client: NoodleClient, state: dict[str, Any], opts: dict[str, Any]) -> None:
     """Auto-delete reels older than retention_days unless manually saved by the user.
 
@@ -1289,7 +1318,8 @@ def run_pass(opts: dict[str, Any]) -> None:
     covered_dates: set[date] = set()
     gps_assets: list[dict[str, Any]] | None = None
 
-    # Clean up expired unsaved reels first
+    # Optionally re-queue any manually deleted reels, then clean up expired unsaved reels
+    sync_missing_reels(client, state, opts)
     prune_expired_reels(client, state, opts)
 
     def _record(state_key: str, title: str, asset_count: int, result: tuple[Path, str | None], year_closed: bool = False) -> None:

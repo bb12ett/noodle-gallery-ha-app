@@ -17,6 +17,9 @@ configuration:
   retention_days:
     name: Auto-Delete After (days)
     description: Delete unsaved reels after this many days (0 = keep forever). To save a reel permanently, favourite it, unarchive it, or add it to another album.
+  remake_missing:
+    name: Remake Deleted Reels
+    description: If enabled, checks Noodle Gallery and remakes any previously created reel that was trashed or deleted. Leave off to keep deleted reels gone.
   max_reels_per_run:
     name: Max Reels per Run
     description: Cap how many new highlight reels are rendered in a single pass so Day 1 doesn't overload your server.

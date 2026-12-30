@@ -54,6 +54,7 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `upload_to_gallery` | `true` | Upload rendered reels to Noodle Gallery (set `false` for `/media/noodle-reels` only). |
 | `archive_uploaded` | `true` | Archive uploaded reels so they live only in `Memories` and stay off your main timeline. |
 | `retention_days` | `0` | Optional: auto-delete unsaved reels after X days (`0` = keep forever). Favourite ❤️, unarchive, or add to another album to protect a reel if enabled. |
+| `remake_missing` | `false` | When `true`, clears any trashed/deleted reels from `/data/state.json` so they get remade automatically. |
 | `max_reels_per_run` | `3` | Maximum new reels rendered per scheduled pass. |
 | `notify_service` | `""` | Optional HA notify service (e.g. `notify.mobile_app_your_phone`) sent when a new reel is ready. |
 | `notify_click_url` | `""` | Optional URL opened when tapping the notification (defaults to `noodle_url`). |

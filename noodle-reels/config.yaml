@@ -32,6 +32,7 @@ options:
   upload_to_gallery: true
   archive_uploaded: true
   retention_days: 0
+  remake_missing: false
   max_reels_per_run: 3
   notify_service: ""
   notify_click_url: ""
@@ -84,6 +85,7 @@ schema:
   upload_to_gallery: bool
   archive_uploaded: bool
   retention_days: int(0,3650)
+  remake_missing: bool
   max_reels_per_run: int(1,50)
   notify_service: str?
   notify_click_url: str?
