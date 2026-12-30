@@ -1,29 +1,23 @@
-FROM python:3.12-slim
+ARG BUILD_FROM="ghcr.io/home-assistant/base:latest"
+FROM ${BUILD_FROM}
 
 ARG BUILD_ARCH="amd64"
 
-ENV DEBIAN_FRONTEND="noninteractive" \
-    PYTHONUNBUFFERED="1" \
+ENV PYTHONUNBUFFERED="1" \
     TZ="UTC"
 
 RUN set -eux; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends \
+    apk add --no-cache \
         ca-certificates \
         ffmpeg \
-        fonts-dejavu-core \
-        libva2 \
-        mesa-va-drivers \
+        font-dejavu \
+        libva \
+        python3 \
+        py3-requests \
         tzdata; \
     if [ "${BUILD_ARCH}" = "amd64" ]; then \
-        apt-get install -y --no-install-recommends \
-            i965-va-driver \
-            intel-media-va-driver || true; \
-    fi; \
-    apt-get clean; \
-    rm -rf /var/lib/apt/lists/*
-
-RUN pip install --no-cache-dir requests
+        apk add --no-cache intel-media-driver || true; \
+    fi
 
 COPY rootfs/ /
 RUN chmod a+x /usr/local/bin/entrypoint.py /usr/local/bin/noodle_reels.py

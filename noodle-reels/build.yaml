@@ -1,5 +1,5 @@
 build_from:
-  amd64: python:3.12-slim
-  aarch64: python:3.12-slim
+  amd64: ghcr.io/home-assistant/base:latest
+  aarch64: ghcr.io/home-assistant/base:latest
 args:
-  PYTHON_BASE: "3.12-slim"
+  BASE_IMAGE: "ghcr.io/home-assistant/base:latest"
