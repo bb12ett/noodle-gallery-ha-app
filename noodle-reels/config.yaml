@@ -31,7 +31,7 @@ options:
   output_album_name: "Memories"
   upload_to_gallery: true
   archive_uploaded: true
-  retention_days: 30
+  retention_days: 0
   max_reels_per_run: 3
   notify_service: ""
   notify_click_url: ""

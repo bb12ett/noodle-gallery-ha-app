@@ -53,7 +53,7 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `output_album_name` | `"Memories"` | Album where finished highlight reels are uploaded (auto-created if missing). |
 | `upload_to_gallery` | `true` | Upload rendered reels to Noodle Gallery (set `false` for `/media/noodle-reels` only). |
 | `archive_uploaded` | `true` | Archive uploaded reels so they live only in `Memories` and stay off your main timeline. |
-| `retention_days` | `30` | Auto-delete unsaved reels after X days (`0` to keep forever). Favourite ❤️, unarchive, or add to another album to keep a reel permanently. |
+| `retention_days` | `0` | Optional: auto-delete unsaved reels after X days (`0` = keep forever). Favourite ❤️, unarchive, or add to another album to protect a reel if enabled. |
 | `max_reels_per_run` | `3` | Maximum new reels rendered per scheduled pass. |
 | `notify_service` | `""` | Optional HA notify service (e.g. `notify.mobile_app_your_phone`) sent when a new reel is ready. |
 | `notify_click_url` | `""` | Optional URL opened when tapping the notification (defaults to `noodle_url`). |
