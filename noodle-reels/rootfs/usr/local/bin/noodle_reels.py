@@ -726,7 +726,7 @@ def render_title_card(
         f"line_spacing=18:text_align=C:x=(w-text_w)/2:y=(h-text_h)/2-48,"
         f"drawtext=fontfile={FONT_REG_PATH}:text='{s_esc}':fontcolor=#CBD5E1:fontsize={sub_fs}:"
         f"x=(w-text_w)/2:y=(h/2)+120,"
-        f"fade=t=in:st=0:d=0.6,fade=t=out:st={fade_out_start:.2f}:d=0.6{fmt}"
+        f"fade=t=out:st={fade_out_start:.2f}:d=0.6{fmt}"
     )
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",

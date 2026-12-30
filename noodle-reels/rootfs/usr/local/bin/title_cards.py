@@ -213,9 +213,9 @@ def _apply_vignette(img: Image.Image, strength: float = 0.55) -> Image.Image:
 
 
 def _fade_edges(img: Image.Image, fi: int, total: int) -> Image.Image:
-    fade_in = min(1.0, fi / 10.0)
+    # No fade-in from black on frame 0 so Noodle Gallery / Immich video thumbnails are never black!
     fade_out = min(1.0, (total - 1 - fi) / 14.0)
-    mult = max(0.0, min(fade_in, fade_out))
+    mult = max(0.0, fade_out)
     if mult >= 0.999:
         return img
     return ImageEnhance.Brightness(img).enhance(mult)
@@ -736,7 +736,10 @@ def render_animated_title_card(
     assert proc.stdin is not None
     try:
         for fi in range(total_frames):
-            ctx["p"] = fi / max(1, total_frames - 1)
+            # Start p slightly above 0 on frame 0 so even animated reveals show a bright poster frame as the thumbnail
+            ctx["p"] = 0.0 if fi > 0 else 0.72
+            if fi > 0:
+                ctx["p"] = fi / max(1, total_frames - 1)
             frame = renderer(ctx)
             frame = _fade_edges(frame, fi, total_frames)
             proc.stdin.write(frame.tobytes())
