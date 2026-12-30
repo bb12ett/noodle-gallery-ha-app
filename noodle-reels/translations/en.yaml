@@ -23,6 +23,24 @@ configuration:
   run_on_start:
     name: Run Immediately on Start
     description: Trigger a highlight-reel pass as soon as the app starts (great for testing).
+  generate_trips:
+    name: Auto-Detect Trips (GPS)
+    description: Automatically detect multi-day holidays/trips from GPS distance away from your home coordinates (no manual album required).
+  home_latitude:
+    name: Home Latitude
+    description: Your home latitude for GPS trip detection (leave 0.0 to disable trip detection).
+  home_longitude:
+    name: Home Longitude
+    description: Your home longitude for GPS trip detection (leave 0.0 to disable trip detection).
+  trip_min_distance_km:
+    name: Trip Minimum Distance (km)
+    description: How far away from home a photo must be to count as a trip.
+  trip_min_days:
+    name: Trip Minimum Days
+    description: Minimum number of days required to qualify as a trip.
+  trip_max_gap_days:
+    name: Trip Max Gap Days
+    description: Maximum gap between days away before splitting into two separate trips.
   generate_albums:
     name: Generate Album Reels
     description: Build highlight reels for albums meeting the minimum asset count.

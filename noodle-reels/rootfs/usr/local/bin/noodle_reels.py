@@ -148,11 +148,11 @@ class NoodleClient:
         data = r.json()
         return [a for a in data.get("assets", []) if not a.get("isTrashed")]
 
-    def search_period(self, after: datetime, before: datetime) -> list[dict[str, Any]]:
+    def search_period(self, after: datetime, before: datetime, with_exif: bool = False) -> list[dict[str, Any]]:
         assets: list[dict[str, Any]] = []
         page = 1
         while True:
-            payload = {
+            payload: dict[str, Any] = {
                 "takenAfter": after.isoformat(),
                 "takenBefore": before.isoformat(),
                 "size": 500,
@@ -160,6 +160,8 @@ class NoodleClient:
                 "isTrashed": False,
                 "isArchived": False,
             }
+            if with_exif:
+                payload["withExif"] = True
             r = self.session.post(f"{self.base_url}/api/search/metadata", json=payload, timeout=60)
             r.raise_for_status()
             body = r.json().get("assets", {})
@@ -722,6 +724,104 @@ def build_reel(
     return final_path
 
 
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def detect_trips(
+    assets: list[dict[str, Any]],
+    home_lat: float,
+    home_lon: float,
+    min_distance_km: float = 50.0,
+    min_days: int = 2,
+    max_gap_days: int = 2,
+    min_assets: int = 15,
+) -> list[dict[str, Any]]:
+    """Cluster away-from-home GPS days into named trips (e.g. 'Salou 2026')."""
+    if home_lat == 0.0 and home_lon == 0.0:
+        return []
+
+    away_by_day: dict[Any, list[dict[str, Any]]] = defaultdict(list)
+    all_by_day: dict[Any, list[dict[str, Any]]] = defaultdict(list)
+
+    for asset in assets:
+        dt = parse_dt(asset)
+        day = dt.date()
+        all_by_day[day].append(asset)
+        exif = asset.get("exifInfo") or {}
+        lat = exif.get("latitude")
+        lon = exif.get("longitude")
+        if lat is None or lon is None:
+            continue
+        try:
+            dist = haversine_km(home_lat, home_lon, float(lat), float(lon))
+        except (TypeError, ValueError):
+            continue
+        if dist >= min_distance_km:
+            away_by_day[day].append(asset)
+
+    away_days = sorted(away_by_day.keys())
+    if not away_days:
+        return []
+
+    clusters: list[list[Any]] = []
+    current: list[Any] = [away_days[0]]
+    for day in away_days[1:]:
+        if (day - current[-1]).days <= max_gap_days + 1:
+            current.append(day)
+        else:
+            clusters.append(current)
+            current = [day]
+    clusters.append(current)
+
+    trips: list[dict[str, Any]] = []
+    for days in clusters:
+        start_day, end_day = days[0], days[-1]
+        span_days = (end_day - start_day).days + 1
+        if span_days < min_days:
+            continue
+
+        # Include all assets taken inside the trip's date span (even without GPS)
+        trip_assets: list[dict[str, Any]] = []
+        cur = start_day
+        while cur <= end_day:
+            trip_assets.extend(all_by_day.get(cur, []))
+            cur += timedelta(days=1)
+
+        if len(trip_assets) < min_assets:
+            continue
+
+        # Name trip from most frequent city (fallback: state, country, or date)
+        place_counts: dict[str, int] = defaultdict(int)
+        for asset in trip_assets:
+            exif = asset.get("exifInfo") or {}
+            place = exif.get("city") or exif.get("state") or exif.get("country")
+            if place:
+                place_counts[str(place).strip()] += 1
+        if place_counts:
+            top_place = max(place_counts.items(), key=lambda kv: kv[1])[0]
+            title = f"{top_place} {start_day.year}"
+        else:
+            title = f"Trip {start_day.strftime('%b %Y')}"
+
+        trips.append(
+            {
+                "key": f"trip:{start_day.isoformat()}:{end_day.isoformat()}",
+                "title": title,
+                "start": start_day.isoformat(),
+                "end": end_day.isoformat(),
+                "assets": trip_assets,
+            }
+        )
+
+    return trips
+
+
 def run_pass(opts: dict[str, Any]) -> None:
     noodle_url = str(opts.get("noodle_url") or "").strip()
     api_key = str(opts.get("api_key") or "").strip()
@@ -741,6 +841,43 @@ def run_pass(opts: dict[str, Any]) -> None:
     min_album_assets = int(opts.get("min_album_assets") or 20)
 
     jobs_run = 0
+    now = datetime.now(timezone.utc)
+
+    # 0. Auto-detected GPS trips (looks across current & previous year)
+    home_lat = float(opts.get("home_latitude") or 0.0)
+    home_lon = float(opts.get("home_longitude") or 0.0)
+    if bool(opts.get("generate_trips", True)) and (home_lat != 0.0 or home_lon != 0.0):
+        lookback_start = datetime(now.year - 1, 1, 1, tzinfo=timezone.utc)
+        log("Scanning library GPS metadata for trips...")
+        gps_assets = client.search_period(lookback_start, now, with_exif=True)
+        trips = detect_trips(
+            gps_assets,
+            home_lat=home_lat,
+            home_lon=home_lon,
+            min_distance_km=float(opts.get("trip_min_distance_km") or 50.0),
+            min_days=int(opts.get("trip_min_days") or 2),
+            max_gap_days=int(opts.get("trip_max_gap_days") or 2),
+            min_assets=min(min_album_assets, 15),
+        )
+        log(f"Detected {len(trips)} trip(s): {', '.join(t['title'] for t in trips) or 'none'}")
+        for trip in trips:
+            if include_albums and trip["title"].lower() not in include_albums:
+                continue
+            state_key = trip["key"]
+            prev = completed.get(state_key)
+            if prev and (len(trip["assets"]) - int(prev.get("asset_count", 0))) < 20:
+                continue
+            log(f"=== Trip reel: '{trip['title']}' ({trip['start']} to {trip['end']}, {len(trip['assets'])} assets) ===")
+            out = build_reel(client, trip["title"], trip["assets"], opts, enc_name, enc_opts)
+            if out:
+                completed[state_key] = {
+                    "title": trip["title"],
+                    "asset_count": len(trip["assets"]),
+                    "file": str(out),
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+                save_state(state)
+                jobs_run += 1
 
     # 1. Albums
     if bool(opts.get("generate_albums", True)):
@@ -774,8 +911,6 @@ def run_pass(opts: dict[str, Any]) -> None:
                     }
                     save_state(state)
                     jobs_run += 1
-
-    now = datetime.now(timezone.utc)
 
     # 2. Previous calendar month
     if bool(opts.get("generate_monthly", True)) and not include_albums:

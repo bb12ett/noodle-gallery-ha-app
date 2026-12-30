@@ -7,7 +7,8 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 ## How It Works
 
 1. **Discovers memories automatically:**
-   - **Albums** (e.g. `Salou 2026`, `Christmas 2026`) with at least `min_album_assets` items.
+   - **Trips** (auto-detected from GPS away from `home_latitude`/`home_longitude` — e.g. `Salou 2026`, no manual albums needed!).
+   - **Albums** (any manual album with at least `min_album_assets` items).
    - **Previous month** (e.g. `November 2026`).
    - **Previous year** recap.
 2. **Curates smartly (optional Vision LLM):**
@@ -46,6 +47,11 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `schedule_enabled` | `true` | Run automatically once a day at `schedule_time`. |
 | `schedule_time` | `"03:00"` | Daily 24-hour run time (`HH:MM`). |
 | `run_on_start` | `false` | Run one pass immediately when the app starts (useful for testing). |
+| `generate_trips` | `true` | Automatically detect multi-day trips from GPS away from home coordinates. |
+| `home_latitude` / `home_longitude` | `0.0` / `0.0` | Your home coordinates (used for trip detection; leave `0.0` to disable). |
+| `trip_min_distance_km` | `50` | Minimum distance from home (km) to count as a trip. |
+| `trip_min_days` | `2` | Minimum number of days to qualify as a trip. |
+| `trip_max_gap_days` | `2` | Maximum day gap before splitting into separate trips. |
 | `generate_albums` | `true` | Create reels for albums with `>= min_album_assets` items. |
 | `generate_monthly` | `true` | Create a recap reel for the previous calendar month. |
 | `generate_yearly` | `true` | Create a recap reel for the previous calendar year. |
