@@ -16,6 +16,7 @@ RUN set -eux; \
         font-dejavu \
         libva \
         python3 \
+        py3-pillow \
         py3-requests \
         tzdata; \
     if [ "${BUILD_ARCH}" = "amd64" ]; then \
@@ -23,6 +24,6 @@ RUN set -eux; \
     fi
 
 COPY rootfs/ /
-RUN chmod a+x /usr/local/bin/entrypoint.py /usr/local/bin/noodle_reels.py
+RUN chmod a+x /usr/local/bin/entrypoint.py /usr/local/bin/noodle_reels.py /usr/local/bin/title_cards.py
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.py"]

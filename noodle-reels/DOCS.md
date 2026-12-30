@@ -27,7 +27,8 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
    - Picks `target_ratio` of each album/period (clamped between `min_items` and `max_items`).
    - Example: a 200-photo holiday at `0.25` ratio picks **50 highlights** evenly spread across every day of the trip — never just 8!
 4. **Renders & uploads automatically:**
-   - Renders a crisp 1080p 30fps MP4 with a clean title card, gentle Ken Burns zoom on photos, blurred pillarbox for portrait media (no harsh black bars), short video clips, and optional background music from `music_folder`.
+   - Opens with one of **16 rotating animated title cards** (`globe_zoom` with real home→destination arc, `photo_wall`, `polaroid_stack`, `split_collage`, `spotlight_filmstrip`, `hero_blur`, `ken_burns_duo`, `aperture_iris`, `floating_cards`, `horizon_dawn`, `calendar_flip`, `bokeh_dream`, `postcard_stamp`, `radial_burst`, `kinetic_type`, `curtain_reveal`), matched to the reel type so consecutive reels always look fresh.
+   - Renders a crisp 1080p 30fps MP4 with gentle Ken Burns zoom on photos, blurred pillarbox for portrait media (no harsh black bars), short video clips, and optional background music from `music_folder`.
    - Uses **Intel QSV** / **VAAPI** hardware acceleration when available, with automatic `libx264` fallback.
    - Saves a copy under `output_location` and (when `upload_to_gallery: true`) uploads it into your **`Memories`** album with **`archive_uploaded: true`** so it stays **hidden from your main camera roll**.
    - **Auto-expires after `retention_days` (default `30` days)** unless you save a reel manually by **favouriting it (❤️)**, **unarchiving it**, or **adding it to another album** — just like Google Photos!

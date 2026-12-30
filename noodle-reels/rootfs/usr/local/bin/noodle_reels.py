@@ -40,6 +40,11 @@ from typing import Any
 
 import requests
 
+try:
+    import title_cards
+except ImportError:
+    title_cards = None  # type: ignore[assignment]
+
 STATE_FILE = Path("/data/state.json")
 def _find_font(candidates: list[str]) -> str:
     for p in candidates:
@@ -885,6 +890,8 @@ def build_reel(
     enc_name: str,
     enc_opts: list[str],
     smart_name: bool = False,
+    reel_kind: str = "album",
+    state: dict[str, Any] | None = None,
 ) -> tuple[Path, str | None] | None:
     chosen, kept_reasons = select_highlights(client, raw_assets, opts)
     if len(chosen) < 2:
@@ -908,8 +915,62 @@ def build_reel(
         segs: list[Path] = []
 
         title_seg = tmp / "seg_000_title.mp4"
-        log(f"Rendering title card for '{title}' ({subtitle}, {width}x{height})...")
-        render_title_card(title_seg, title, subtitle, 3.0, width, height, enc_name, enc_opts)
+        if title_cards is not None:
+            recent = state.setdefault("recent_title_styles", []) if state is not None else []
+            style = title_cards.pick_style(reel_kind, recent)
+            recent.append(style)
+            del recent[:-8]
+            if state is not None:
+                save_state(state)
+
+            thumb_bytes: list[bytes] = []
+            step = max(1, len(chosen) // 12)
+            for item in chosen[::step][:12]:
+                try:
+                    thumb_bytes.append(client.get_thumbnail(item["id"]))
+                except Exception:
+                    continue
+
+            home_lat = float(opts.get("home_latitude") or 0.0)
+            home_lon = float(opts.get("home_longitude") or 0.0)
+            home_coords = (home_lat, home_lon) if (home_lat != 0.0 or home_lon != 0.0) else None
+            gps_pts: list[tuple[float, float]] = []
+            for a in raw_assets:
+                exif = a.get("exifInfo") or {}
+                if exif.get("latitude") is not None and exif.get("longitude") is not None:
+                    try:
+                        gps_pts.append((float(exif["latitude"]), float(exif["longitude"])))
+                    except (TypeError, ValueError):
+                        pass
+            dest_coords = (
+                (sum(p[0] for p in gps_pts) / len(gps_pts), sum(p[1] for p in gps_pts) / len(gps_pts))
+                if gps_pts
+                else None
+            )
+
+            log(f"Rendering animated title card [{style}] for '{title}' ({subtitle}, {width}x{height})...")
+            try:
+                title_cards.render_animated_title_card(
+                    title_seg,
+                    style=style,
+                    title=title,
+                    subtitle=subtitle,
+                    count=len(chosen),
+                    thumb_bytes=thumb_bytes,
+                    duration=3.5,
+                    width=width,
+                    height=height,
+                    enc_name=enc_name,
+                    enc_opts=enc_opts,
+                    home_coords=home_coords,
+                    dest_coords=dest_coords,
+                )
+            except Exception as exc:
+                log(f"  WARN: animated title card [{style}] failed ({exc}); using classic card.")
+                render_title_card(title_seg, title, subtitle, 3.0, width, height, enc_name, enc_opts)
+        else:
+            log(f"Rendering title card for '{title}' ({subtitle}, {width}x{height})...")
+            render_title_card(title_seg, title, subtitle, 3.0, width, height, enc_name, enc_opts)
         segs.append(title_seg)
 
         for idx, item in enumerate(chosen, start=1):
@@ -1378,7 +1439,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             if _at_limit():
                 continue
             log(f"=== Trip reel: '{trip['title']}' ({trip['start']} to {trip['end']}, {len(trip['assets'])} assets) ===")
-            res = build_reel(client, trip["title"], trip["assets"], opts, enc_name, enc_opts, smart_name=True)
+            res = build_reel(client, trip["title"], trip["assets"], opts, enc_name, enc_opts, smart_name=True, reel_kind="trip", state=state)
             if res:
                 _record(state_key, trip["title"], len(trip["assets"]), res)
 
@@ -1400,7 +1461,7 @@ def run_pass(opts: dict[str, Any]) -> None:
                 assets = client.search_period(after, before)
                 if len(assets) >= 12 and not _at_limit():
                     log(f"=== Holiday reel: '{htitle}' ({len(assets)} assets) ===")
-                    res = build_reel(client, htitle, assets, opts, enc_name, enc_opts)
+                    res = build_reel(client, htitle, assets, opts, enc_name, enc_opts, reel_kind="holiday", state=state)
                     if res:
                         _record(state_key, htitle, len(assets), res)
 
@@ -1413,7 +1474,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             if state_key in completed or _at_limit():
                 continue
             log(f"=== Event reel: '{ev['title']}' ({len(ev['assets'])} assets) ===")
-            res = build_reel(client, ev["title"], ev["assets"], opts, enc_name, enc_opts)
+            res = build_reel(client, ev["title"], ev["assets"], opts, enc_name, enc_opts, reel_kind="event", state=state)
             if res:
                 _record(state_key, ev["title"], len(ev["assets"]), res)
 
@@ -1427,7 +1488,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             assets = client.search_period(after, before)
             if len(assets) >= min_album_assets and not _at_limit():
                 log(f"=== Season reel: '{stitle}' ({len(assets)} assets) ===")
-                res = build_reel(client, stitle, assets, opts, enc_name, enc_opts)
+                res = build_reel(client, stitle, assets, opts, enc_name, enc_opts, reel_kind="season", state=state)
                 if res:
                     _record(state_key, stitle, len(assets), res)
 
@@ -1455,7 +1516,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             log(f"=== Album reel: '{name}' ({count} assets) ===")
             assets = client.get_album_assets(album["id"])
             if len(assets) >= min_album_assets:
-                res = build_reel(client, name, assets, opts, enc_name, enc_opts)
+                res = build_reel(client, name, assets, opts, enc_name, enc_opts, reel_kind="album", state=state)
                 if res:
                     _record(state_key, name, len(assets), res)
 
@@ -1472,7 +1533,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             assets = client.search_period(prev_monday, prev_sunday)
             if len(assets) >= min_week_assets and not _at_limit():
                 log(f"=== Weekly reel: '{title}' ({len(assets)} assets) ===")
-                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts, reel_kind="weekly", state=state)
                 if res:
                     _record(state_key, title, len(assets), res)
 
@@ -1490,7 +1551,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             assets = client.search_period(after, before)
             if len(assets) >= min_album_assets and not _at_limit():
                 log(f"=== Monthly reel: '{title}' ({len(assets)} assets) ===")
-                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts, reel_kind="monthly", state=state)
                 if res:
                     _record(state_key, title, len(assets), res)
 
@@ -1505,7 +1566,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             assets = client.search_period(after, before)
             if len(assets) >= min_album_assets and not _at_limit():
                 log(f"=== Yearly reel: '{title}' ({len(assets)} assets) ===")
-                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts, reel_kind="yearly", state=state)
                 if res:
                     _record(state_key, title, len(assets), res)
 
@@ -1532,7 +1593,7 @@ def run_pass(opts: dict[str, Any]) -> None:
                     continue
                 title = f"{pname} {target_year}"
                 log(f"=== Person reel: '{title}' ({len(assets)} assets) ===")
-                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts, reel_kind="person", state=state)
                 if res:
                     _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
         except Exception as exc:
@@ -1558,7 +1619,7 @@ def run_pass(opts: dict[str, Any]) -> None:
                 ):
                     title = f"Pets {target_year}"
                     log(f"=== Pet reel: '{title}' ({len(assets)} assets) ===")
-                    res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                    res = build_reel(client, title, assets, opts, enc_name, enc_opts, reel_kind="pets", state=state)
                     if res:
                         _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
             except Exception as exc:
@@ -1585,7 +1646,7 @@ def run_pass(opts: dict[str, Any]) -> None:
                     if len(assets) >= 12 and not _at_limit() and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 20):
                         title = f"{p1['name'].strip()} & {p2['name'].strip()} {target_year}"
                         log(f"=== Together reel: '{title}' ({len(assets)} assets) ===")
-                        res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                        res = build_reel(client, title, assets, opts, enc_name, enc_opts, reel_kind="together", state=state)
                         if res:
                             _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
             except Exception as exc:
@@ -1603,7 +1664,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             if len(assets) >= 12 and not _at_limit() and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 15):
                 title = f"Best of {target_year}"
                 log(f"=== Favourites reel: '{title}' ({len(assets)} assets) ===")
-                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts, reel_kind="favourites", state=state)
                 if res:
                     _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
 
@@ -1628,7 +1689,7 @@ def run_pass(opts: dict[str, Any]) -> None:
             if len(years_hit) >= 2 and len(assets_all) >= 12 and not _at_limit():
                 title = f"{now.strftime('%b')} Throwbacks"
                 log(f"=== Throwback reel: '{title}' ({len(assets_all)} assets across {len(years_hit)} years) ===")
-                res = build_reel(client, title, assets_all, opts, enc_name, enc_opts)
+                res = build_reel(client, title, assets_all, opts, enc_name, enc_opts, reel_kind="throwback", state=state)
                 if res:
                     _record(state_key, title, len(assets_all), res)
 
@@ -1651,7 +1712,7 @@ def run_pass(opts: dict[str, Any]) -> None:
                 if len(assets) >= 15 and not _at_limit() and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 25):
                     title = f"{label} {target_year}"
                     log(f"=== Theme reel: '{title}' ({len(assets)} assets) ===")
-                    res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                    res = build_reel(client, title, assets, opts, enc_name, enc_opts, reel_kind="theme", state=state)
                     if res:
                         _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
             except Exception as exc:
