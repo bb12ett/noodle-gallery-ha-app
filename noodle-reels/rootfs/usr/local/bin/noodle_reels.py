@@ -1413,6 +1413,7 @@ def run_pass(opts: dict[str, Any]) -> None:
     # 0. Auto-detected GPS trips & road trips
     home_lat = float(opts.get("home_latitude") or 0.0)
     home_lon = float(opts.get("home_longitude") or 0.0)
+    trip_settle_days = int(opts.get("trip_settle_days") if opts.get("trip_settle_days") is not None else 5)
     if bool(opts.get("generate_trips", True)) and (home_lat != 0.0 or home_lon != 0.0):
         trips = detect_trips(
             _get_year_assets(),
@@ -1430,6 +1431,9 @@ def run_pass(opts: dict[str, Any]) -> None:
             while cur <= end_d:
                 covered_dates.add(cur)
                 cur += timedelta(days=1)
+            if trip_settle_days > 0 and (now.date() - end_d).days < trip_settle_days:
+                log(f"  Deferring '{trip['title']}' (still settling: {(now.date() - end_d).days}/{trip_settle_days}d since last away photo).")
+                continue
             if include_albums and trip["title"].lower() not in include_albums:
                 continue
             state_key = trip["key"]

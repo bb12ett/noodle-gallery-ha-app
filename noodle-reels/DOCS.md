@@ -69,6 +69,7 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `trip_min_distance_km` | `50` | Minimum distance from home (km) to count as a trip. |
 | `trip_min_days` | `2` | Minimum number of days to qualify as a trip. |
 | `trip_max_gap_days` | `2` | Maximum day gap before splitting into separate trips. |
+| `trip_settle_days` | `5` | Wait this many days after a trip's last away photo before rendering (prevents half-finished reels while on holiday or waiting for Wi-Fi sync). |
 | `generate_albums` | `true` | Create reels for albums with `>= min_album_assets` items. |
 | `generate_weekly` | `true` | Create a recap reel for the previous calendar week (Mon–Sun). |
 | `generate_monthly` | `true` | Create a recap reel for the previous calendar month. |

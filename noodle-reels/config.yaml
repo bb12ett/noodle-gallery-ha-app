@@ -1,5 +1,5 @@
 name: Noodle Reels
-version: "0.1.3"
+version: "0.1.4"
 slug: noodle_reels
 description: Install-and-forget highlight reel generator for Noodle Gallery / Immich with smart optional vision-LLM curation and Intel QSV FFmpeg rendering
 url: https://github.com/bb12ett/noodle-gallery-ha-app
@@ -47,6 +47,7 @@ options:
   trip_min_distance_km: 50
   trip_min_days: 2
   trip_max_gap_days: 2
+  trip_settle_days: 5
   generate_albums: true
   generate_holidays: true
   generate_seasons: true
@@ -100,6 +101,7 @@ schema:
   trip_min_distance_km: int(5,500)
   trip_min_days: int(1,14)
   trip_max_gap_days: int(1,7)
+  trip_settle_days: int(0,30)
   generate_albums: bool
   generate_holidays: bool
   generate_seasons: bool

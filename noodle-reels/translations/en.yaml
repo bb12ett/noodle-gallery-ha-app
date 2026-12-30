@@ -62,6 +62,9 @@ configuration:
   trip_max_gap_days:
     name: Trip Max Gap Days
     description: Maximum gap between days away before splitting into two separate trips.
+  trip_settle_days:
+    name: Trip Settle Delay (days)
+    description: Wait this many days after a trip's last away photo before generating the reel so delayed uploads (e.g. cruise Wi-Fi) finish first.
   generate_albums:
     name: Generate Album Reels
     description: Build highlight reels for albums meeting the minimum asset count.
