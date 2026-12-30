@@ -28,6 +28,10 @@ options:
   noodle_url: ""
   api_key: ""
   output_album_name: "Memories"
+  upload_to_gallery: true
+  archive_uploaded: true
+  retention_days: 30
+  max_reels_per_run: 3
   output_location: /media/noodle-reels
   music_folder: /media/memories-music
   schedule_enabled: true
@@ -73,6 +77,10 @@ schema:
   noodle_url: str
   api_key: password?
   output_album_name: str
+  upload_to_gallery: bool
+  archive_uploaded: bool
+  retention_days: int(0,3650)
+  max_reels_per_run: int(1,50)
   output_location: match(^/(media|share)(/.*)?$)
   music_folder: match(^/(media|share)(/.*)?$)?
   schedule_enabled: bool

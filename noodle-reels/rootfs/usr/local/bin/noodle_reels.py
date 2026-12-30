@@ -239,7 +239,14 @@ class NoodleClient:
         r.raise_for_status()
         return r.json()["id"]
 
-    def upload_reel(self, mp4_path: Path, title: str, created_at: datetime, album_name: str) -> str:
+    def upload_reel(
+        self,
+        mp4_path: Path,
+        title: str,
+        created_at: datetime,
+        album_name: str,
+        archive: bool = True,
+    ) -> str:
         stat = mp4_path.stat()
         iso = created_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         with mp4_path.open("rb") as fh:
@@ -255,6 +262,17 @@ class NoodleClient:
             r.raise_for_status()
             asset_id = r.json()["id"]
 
+        if archive:
+            try:
+                ra = self.session.put(
+                    f"{self.base_url}/api/assets",
+                    json={"ids": [asset_id], "isArchived": True},
+                    timeout=30,
+                )
+                ra.raise_for_status()
+            except Exception as exc:
+                log(f"  WARN: could not archive reel {asset_id}: {exc}")
+
         album_id = self.get_or_create_album(album_name)
         r2 = self.session.put(
             f"{self.base_url}/api/albums/{album_id}/assets",
@@ -262,8 +280,24 @@ class NoodleClient:
             timeout=30,
         )
         r2.raise_for_status()
-        log(f"Uploaded '{title}' -> album '{album_name}' (asset id: {asset_id})")
+        mode = "archived" if archive else "timeline"
+        log(f"Uploaded '{title}' ({mode}) -> album '{album_name}' (asset id: {asset_id})")
         return asset_id
+
+    def get_asset(self, asset_id: str) -> dict[str, Any] | None:
+        r = self.session.get(f"{self.base_url}/api/assets/{asset_id}", timeout=30)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.json()
+
+    def delete_asset(self, asset_id: str, force: bool = False) -> None:
+        r = self.session.delete(
+            f"{self.base_url}/api/assets",
+            json={"ids": [asset_id], "force": force},
+            timeout=30,
+        )
+        r.raise_for_status()
 
 
 def detect_encoder() -> tuple[str, list[str]]:
@@ -664,7 +698,7 @@ def build_reel(
     opts: dict[str, Any],
     enc_name: str,
     enc_opts: list[str],
-) -> Path | None:
+) -> tuple[Path, str | None] | None:
     chosen = select_highlights(client, raw_assets, opts)
     if len(chosen) < 2:
         log(f"Skipping '{title}': too few highlights ({len(chosen)}).")
@@ -752,9 +786,99 @@ def build_reel(
     size_mb = final_path.stat().st_size / (1024 * 1024)
     log(f"Finished '{title}' -> {final_path} ({total_dur:.1f}s, {size_mb:.1f} MB)")
 
-    album_name = str(opts.get("output_album_name") or "Memories").strip() or "Memories"
-    client.upload_reel(final_path, title, max(dates), album_name)
-    return final_path
+    uploaded_id: str | None = None
+    if bool(opts.get("upload_to_gallery", True)):
+        album_name = str(opts.get("output_album_name") or "Memories").strip() or "Memories"
+        archive = bool(opts.get("archive_uploaded", True))
+        uploaded_id = client.upload_reel(final_path, title, max(dates), album_name, archive=archive)
+    return final_path, uploaded_id
+
+
+def prune_expired_reels(client: NoodleClient, state: dict[str, Any], opts: dict[str, Any]) -> None:
+    """Auto-delete reels older than retention_days unless manually saved by the user.
+
+    A reel counts as 'saved' (kept forever) if in Noodle Gallery it is:
+    - favourited (isFavorite == True), OR
+    - unarchived (moved to the main timeline when archive_uploaded is True), OR
+    - added to any album other than output_album_name.
+    """
+    retention_days = int(opts.get("retention_days") if opts.get("retention_days") is not None else 30)
+    if retention_days <= 0:
+        return
+
+    now = datetime.now(timezone.utc)
+    completed: dict[str, Any] = state.get("completed", {})
+    output_album = str(opts.get("output_album_name") or "Memories").strip().lower()
+    archive_expected = bool(opts.get("archive_uploaded", True))
+
+    # Build a lookup of which assets appear in non-Memories albums
+    other_album_assets: set[str] = set()
+    try:
+        for album in client.list_albums():
+            aname = album.get("albumName", "").strip().lower()
+            if aname == output_album:
+                continue
+            for a in client.get_album_assets(album["id"]):
+                other_album_assets.add(a["id"])
+    except Exception as exc:
+        log(f"WARN: could not check other albums during retention cleanup: {exc}")
+        return
+
+    changed = False
+    for key, rec in list(completed.items()):
+        if rec.get("saved") or rec.get("expired"):
+            continue
+        created_s = rec.get("created_at")
+        if not created_s:
+            continue
+        try:
+            age_days = (now - datetime.fromisoformat(created_s)).total_seconds() / 86400.0
+        except ValueError:
+            continue
+        if age_days < retention_days:
+            continue
+
+        asset_id = rec.get("asset_id")
+        if asset_id:
+            try:
+                asset = client.get_asset(asset_id)
+                if asset is None:
+                    # User already deleted it manually
+                    rec["expired"] = True
+                    changed = True
+                elif (
+                    asset.get("isFavorite")
+                    or (archive_expected and not asset.get("isArchived"))
+                    or asset_id in other_album_assets
+                ):
+                    log(f"Keeping saved reel '{rec.get('title', key)}' permanently.")
+                    rec["saved"] = True
+                    changed = True
+                    continue
+                else:
+                    client.delete_asset(asset_id, force=False)
+                    log(f"Auto-expired unsaved reel '{rec.get('title', key)}' ({age_days:.0f}d old) to Trash.")
+                    rec["expired"] = True
+                    changed = True
+            except Exception as exc:
+                log(f"WARN: failed checking/expiring reel '{rec.get('title', key)}': {exc}")
+                continue
+
+        # Also remove local MP4 copy once expired
+        file_s = rec.get("file")
+        if file_s:
+            fp = Path(file_s)
+            if fp.is_file():
+                try:
+                    fp.unlink()
+                    log(f"Removed expired local file: {fp.name}")
+                except OSError:
+                    pass
+                rec["expired"] = True
+                changed = True
+
+    if changed:
+        save_state(state)
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -971,9 +1095,32 @@ def run_pass(opts: dict[str, Any]) -> None:
     min_album_assets = int(opts.get("min_album_assets") or 20)
 
     jobs_run = 0
+    max_reels = max(1, int(opts.get("max_reels_per_run") or 3))
     now = datetime.now(timezone.utc)
     covered_dates: set[date] = set()
     gps_assets: list[dict[str, Any]] | None = None
+
+    # Clean up expired unsaved reels first
+    prune_expired_reels(client, state, opts)
+
+    def _record(state_key: str, title: str, asset_count: int, result: tuple[Path, str | None], year_closed: bool = False) -> None:
+        nonlocal jobs_run
+        out_path, uploaded_id = result
+        rec: dict[str, Any] = {
+            "title": title,
+            "asset_count": asset_count,
+            "file": str(out_path),
+            "asset_id": uploaded_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if year_closed:
+            rec["year_closed"] = True
+        completed[state_key] = rec
+        save_state(state)
+        jobs_run += 1
+
+    def _at_limit() -> bool:
+        return jobs_run >= max_reels
 
     def _get_year_assets() -> list[dict[str, Any]]:
         nonlocal gps_assets
@@ -1009,17 +1156,12 @@ def run_pass(opts: dict[str, Any]) -> None:
             prev = completed.get(state_key)
             if prev and (len(trip["assets"]) - int(prev.get("asset_count", 0))) < 20:
                 continue
+            if _at_limit():
+                continue
             log(f"=== Trip reel: '{trip['title']}' ({trip['start']} to {trip['end']}, {len(trip['assets'])} assets) ===")
-            out = build_reel(client, trip["title"], trip["assets"], opts, enc_name, enc_opts)
-            if out:
-                completed[state_key] = {
-                    "title": trip["title"],
-                    "asset_count": len(trip["assets"]),
-                    "file": str(out),
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                }
-                save_state(state)
-                jobs_run += 1
+            res = build_reel(client, trip["title"], trip["assets"], opts, enc_name, enc_opts)
+            if res:
+                _record(state_key, trip["title"], len(trip["assets"]), res)
 
     # 0b. Holidays & special days
     if bool(opts.get("generate_holidays", True)) and not include_albums:
@@ -1037,18 +1179,11 @@ def run_pass(opts: dict[str, Any]) -> None:
                 after = datetime(hstart.year, hstart.month, hstart.day, tzinfo=timezone.utc)
                 before = datetime(hend.year, hend.month, hend.day, 23, 59, 59, tzinfo=timezone.utc)
                 assets = client.search_period(after, before)
-                if len(assets) >= 12:
+                if len(assets) >= 12 and not _at_limit():
                     log(f"=== Holiday reel: '{htitle}' ({len(assets)} assets) ===")
-                    out = build_reel(client, htitle, assets, opts, enc_name, enc_opts)
-                    if out:
-                        completed[state_key] = {
-                            "title": htitle,
-                            "asset_count": len(assets),
-                            "file": str(out),
-                            "created_at": datetime.now(timezone.utc).isoformat(),
-                        }
-                        save_state(state)
-                        jobs_run += 1
+                    res = build_reel(client, htitle, assets, opts, enc_name, enc_opts)
+                    if res:
+                        _record(state_key, htitle, len(assets), res)
 
     # 0c. Big event / burst days (birthdays, weddings, parties, concerts)
     if bool(opts.get("generate_events", True)) and not include_albums:
@@ -1056,19 +1191,12 @@ def run_pass(opts: dict[str, Any]) -> None:
         log(f"Detected {len(events)} burst event day(s).")
         for ev in events:
             state_key = ev["key"]
-            if state_key in completed:
+            if state_key in completed or _at_limit():
                 continue
             log(f"=== Event reel: '{ev['title']}' ({len(ev['assets'])} assets) ===")
-            out = build_reel(client, ev["title"], ev["assets"], opts, enc_name, enc_opts)
-            if out:
-                completed[state_key] = {
-                    "title": ev["title"],
-                    "asset_count": len(ev["assets"]),
-                    "file": str(out),
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                }
-                save_state(state)
-                jobs_run += 1
+            res = build_reel(client, ev["title"], ev["assets"], opts, enc_name, enc_opts)
+            if res:
+                _record(state_key, ev["title"], len(ev["assets"]), res)
 
     # 0d. Completed seasons (Spring / Summer / Autumn / Winter)
     if bool(opts.get("generate_seasons", True)) and not include_albums:
@@ -1078,18 +1206,11 @@ def run_pass(opts: dict[str, Any]) -> None:
             after = datetime(sstart.year, sstart.month, sstart.day, tzinfo=timezone.utc)
             before = datetime(send.year, send.month, send.day, 23, 59, 59, tzinfo=timezone.utc)
             assets = client.search_period(after, before)
-            if len(assets) >= min_album_assets:
+            if len(assets) >= min_album_assets and not _at_limit():
                 log(f"=== Season reel: '{stitle}' ({len(assets)} assets) ===")
-                out = build_reel(client, stitle, assets, opts, enc_name, enc_opts)
-                if out:
-                    completed[state_key] = {
-                        "title": stitle,
-                        "asset_count": len(assets),
-                        "file": str(out),
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                    jobs_run += 1
+                res = build_reel(client, stitle, assets, opts, enc_name, enc_opts)
+                if res:
+                    _record(state_key, stitle, len(assets), res)
 
     # 1. Albums
     if bool(opts.get("generate_albums", True)):
@@ -1109,20 +1230,15 @@ def run_pass(opts: dict[str, Any]) -> None:
             # Re-render only if album never ran or grew by >= 20 new items
             if prev and (count - int(prev.get("asset_count", 0))) < 20:
                 continue
+            if _at_limit():
+                continue
 
             log(f"=== Album reel: '{name}' ({count} assets) ===")
             assets = client.get_album_assets(album["id"])
             if len(assets) >= min_album_assets:
-                out = build_reel(client, name, assets, opts, enc_name, enc_opts)
-                if out:
-                    completed[state_key] = {
-                        "title": name,
-                        "asset_count": len(assets),
-                        "file": str(out),
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                    jobs_run += 1
+                res = build_reel(client, name, assets, opts, enc_name, enc_opts)
+                if res:
+                    _record(state_key, name, len(assets), res)
 
     # 1b. Previous calendar week (Mon-Sun)
     min_week_assets = int(opts.get("min_week_assets") or 10)
@@ -1135,18 +1251,11 @@ def run_pass(opts: dict[str, Any]) -> None:
         if state_key not in completed:
             title = f"Week of {prev_monday.day} {prev_monday.strftime('%b %Y')}"
             assets = client.search_period(prev_monday, prev_sunday)
-            if len(assets) >= min_week_assets:
+            if len(assets) >= min_week_assets and not _at_limit():
                 log(f"=== Weekly reel: '{title}' ({len(assets)} assets) ===")
-                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
-                if out:
-                    completed[state_key] = {
-                        "title": title,
-                        "asset_count": len(assets),
-                        "file": str(out),
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                    jobs_run += 1
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if res:
+                    _record(state_key, title, len(assets), res)
 
     # 2. Previous calendar month
     if bool(opts.get("generate_monthly", True)) and not include_albums:
@@ -1160,18 +1269,11 @@ def run_pass(opts: dict[str, Any]) -> None:
             before = datetime(year, month, last_day, 23, 59, 59, tzinfo=timezone.utc)
             title = after.strftime("%B %Y")
             assets = client.search_period(after, before)
-            if len(assets) >= min_album_assets:
+            if len(assets) >= min_album_assets and not _at_limit():
                 log(f"=== Monthly reel: '{title}' ({len(assets)} assets) ===")
-                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
-                if out:
-                    completed[state_key] = {
-                        "title": title,
-                        "asset_count": len(assets),
-                        "file": str(out),
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                    jobs_run += 1
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if res:
+                    _record(state_key, title, len(assets), res)
 
     # 3. Previous calendar year
     if bool(opts.get("generate_yearly", True)) and not include_albums:
@@ -1182,18 +1284,11 @@ def run_pass(opts: dict[str, Any]) -> None:
             before = datetime(prev_year, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
             title = f"{prev_year} Highlights"
             assets = client.search_period(after, before)
-            if len(assets) >= min_album_assets:
+            if len(assets) >= min_album_assets and not _at_limit():
                 log(f"=== Yearly reel: '{title}' ({len(assets)} assets) ===")
-                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
-                if out:
-                    completed[state_key] = {
-                        "title": title,
-                        "asset_count": len(assets),
-                        "file": str(out),
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                    jobs_run += 1
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if res:
+                    _record(state_key, title, len(assets), res)
 
     # 4. Named people (yearly reel per person)
     min_person_assets = int(opts.get("min_person_assets") or 20)
@@ -1214,19 +1309,13 @@ def run_pass(opts: dict[str, Any]) -> None:
                     continue
                 if prev and (len(assets) - int(prev.get("asset_count", 0))) < 25:
                     continue
+                if _at_limit():
+                    continue
                 title = f"{pname} {target_year}"
                 log(f"=== Person reel: '{title}' ({len(assets)} assets) ===")
-                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
-                if out:
-                    completed[state_key] = {
-                        "title": title,
-                        "asset_count": len(assets),
-                        "year_closed": target_year < now.year,
-                        "file": str(out),
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                    jobs_run += 1
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if res:
+                    _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
         except Exception as exc:
             log(f"WARN: Person reels skipped ({exc})")
 
@@ -1245,22 +1334,14 @@ def run_pass(opts: dict[str, Any]) -> None:
                     for a in client.search_smart(q, after, before, size=150):
                         seen[a["id"]] = a
                 assets = list(seen.values())
-                if len(assets) >= min_pet_assets and (
+                if len(assets) >= min_pet_assets and not _at_limit() and (
                     not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 20
                 ):
                     title = f"Pets {target_year}"
                     log(f"=== Pet reel: '{title}' ({len(assets)} assets) ===")
-                    out = build_reel(client, title, assets, opts, enc_name, enc_opts)
-                    if out:
-                        completed[state_key] = {
-                            "title": title,
-                            "asset_count": len(assets),
-                            "year_closed": target_year < now.year,
-                            "file": str(out),
-                            "created_at": datetime.now(timezone.utc).isoformat(),
-                        }
-                        save_state(state)
-                        jobs_run += 1
+                    res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                    if res:
+                        _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
             except Exception as exc:
                 log(f"WARN: Pet reel skipped ({exc})")
 
@@ -1282,20 +1363,12 @@ def run_pass(opts: dict[str, Any]) -> None:
                 if len(ranked_people) >= 2:
                     p1, p2 = ranked_people[0][1], ranked_people[1][1]
                     assets = client.search_period(after, before, person_ids=[p1["id"], p2["id"]])
-                    if len(assets) >= 12 and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 20):
+                    if len(assets) >= 12 and not _at_limit() and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 20):
                         title = f"{p1['name'].strip()} & {p2['name'].strip()} {target_year}"
                         log(f"=== Together reel: '{title}' ({len(assets)} assets) ===")
-                        out = build_reel(client, title, assets, opts, enc_name, enc_opts)
-                        if out:
-                            completed[state_key] = {
-                                "title": title,
-                                "asset_count": len(assets),
-                                "year_closed": target_year < now.year,
-                                "file": str(out),
-                                "created_at": datetime.now(timezone.utc).isoformat(),
-                            }
-                            save_state(state)
-                            jobs_run += 1
+                        res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                        if res:
+                            _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
             except Exception as exc:
                 log(f"WARN: Together reel skipped ({exc})")
 
@@ -1308,20 +1381,12 @@ def run_pass(opts: dict[str, Any]) -> None:
             after = datetime(target_year, 1, 1, tzinfo=timezone.utc)
             before = datetime(target_year, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
             assets = client.search_period(after, before, is_favorite=True)
-            if len(assets) >= 12 and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 15):
+            if len(assets) >= 12 and not _at_limit() and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 15):
                 title = f"Best of {target_year}"
                 log(f"=== Favourites reel: '{title}' ({len(assets)} assets) ===")
-                out = build_reel(client, title, assets, opts, enc_name, enc_opts)
-                if out:
-                    completed[state_key] = {
-                        "title": title,
-                        "asset_count": len(assets),
-                        "year_closed": target_year < now.year,
-                        "file": str(out),
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                    jobs_run += 1
+                res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                if res:
+                    _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
 
     # 8. Throwbacks ("On This Week" across previous years)
     if bool(opts.get("generate_throwbacks", True)) and not include_albums:
@@ -1341,19 +1406,12 @@ def run_pass(opts: dict[str, Any]) -> None:
                 if found:
                     years_hit.add(anchor.year)
                     assets_all.extend(found)
-            if len(years_hit) >= 2 and len(assets_all) >= 12:
+            if len(years_hit) >= 2 and len(assets_all) >= 12 and not _at_limit():
                 title = f"{now.strftime('%b')} Throwbacks"
                 log(f"=== Throwback reel: '{title}' ({len(assets_all)} assets across {len(years_hit)} years) ===")
-                out = build_reel(client, title, assets_all, opts, enc_name, enc_opts)
-                if out:
-                    completed[state_key] = {
-                        "title": title,
-                        "asset_count": len(assets_all),
-                        "file": str(out),
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                    jobs_run += 1
+                res = build_reel(client, title, assets_all, opts, enc_name, enc_opts)
+                if res:
+                    _record(state_key, title, len(assets_all), res)
 
     # 9. Smart themes (Beach & Sea, Food & Dining, Sunsets & Skies, Concerts & Nights Out)
     if bool(opts.get("generate_themes", True)) and not include_albums:
@@ -1371,20 +1429,12 @@ def run_pass(opts: dict[str, Any]) -> None:
                     for a in client.search_smart(q, after, before, size=120):
                         seen[a["id"]] = a
                 assets = list(seen.values())
-                if len(assets) >= 15 and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 25):
+                if len(assets) >= 15 and not _at_limit() and (not prev or (len(assets) - int(prev.get("asset_count", 0))) >= 25):
                     title = f"{label} {target_year}"
                     log(f"=== Theme reel: '{title}' ({len(assets)} assets) ===")
-                    out = build_reel(client, title, assets, opts, enc_name, enc_opts)
-                    if out:
-                        completed[state_key] = {
-                            "title": title,
-                            "asset_count": len(assets),
-                            "year_closed": target_year < now.year,
-                            "file": str(out),
-                            "created_at": datetime.now(timezone.utc).isoformat(),
-                        }
-                        save_state(state)
-                        jobs_run += 1
+                    res = build_reel(client, title, assets, opts, enc_name, enc_opts)
+                    if res:
+                        _record(state_key, title, len(assets), res, year_closed=target_year < now.year)
             except Exception as exc:
                 log(f"WARN: Theme reel '{label}' skipped ({exc})")
 

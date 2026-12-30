@@ -8,6 +8,18 @@ configuration:
   output_album_name:
     name: Output Album Name
     description: Album in Noodle Gallery where finished highlight reels are uploaded.
+  upload_to_gallery:
+    name: Upload to Noodle Gallery
+    description: Upload finished reels to Noodle Gallery. Turn off to store MP4s only in /media/noodle-reels.
+  archive_uploaded:
+    name: Keep Out of Main Timeline (Archive)
+    description: Upload reels as archived so they appear only inside your Memories album and never clutter your main photo timeline.
+  retention_days:
+    name: Auto-Delete After (days)
+    description: Delete unsaved reels after this many days (0 = keep forever). To save a reel permanently, favourite it, unarchive it, or add it to another album.
+  max_reels_per_run:
+    name: Max Reels per Run
+    description: Cap how many new highlight reels are rendered in a single pass so Day 1 doesn't overload your server.
   output_location:
     name: Output Location
     description: Folder under /media or /share where rendered MP4 reels are saved.

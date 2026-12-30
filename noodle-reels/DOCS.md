@@ -29,7 +29,9 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 4. **Renders & uploads automatically:**
    - Renders a crisp 1080p 30fps MP4 with a clean title card, gentle Ken Burns zoom on photos, blurred pillarbox for portrait media (no harsh black bars), short video clips, and optional background music from `music_folder`.
    - Uses **Intel QSV** / **VAAPI** hardware acceleration when available, with automatic `libx264` fallback.
-   - Saves a copy under `output_location` and uploads it directly to your `output_album_name` album in Noodle Gallery.
+   - Saves a copy under `output_location` and (when `upload_to_gallery: true`) uploads it into your **`Memories`** album with **`archive_uploaded: true`** so it stays **hidden from your main camera roll**.
+   - **Auto-expires after `retention_days` (default `30` days)** unless you save a reel manually by **favouriting it (❤️)**, **unarchiving it**, or **adding it to another album** — just like Google Photos!
+   - Limits generation to `max_reels_per_run` (default `3`) per daily run so Day 1 never hammers your server.
    - Records finished reels in `/data/state.json` so they aren't re-rendered unnecessarily.
 
 ## Quick Setup
@@ -49,6 +51,10 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `noodle_url` | `""` | Base URL of your Noodle Gallery / Immich server. |
 | `api_key` | `""` | API key for reading media and uploading finished reels. |
 | `output_album_name` | `"Memories"` | Album where finished highlight reels are uploaded (auto-created if missing). |
+| `upload_to_gallery` | `true` | Upload rendered reels to Noodle Gallery (set `false` for `/media/noodle-reels` only). |
+| `archive_uploaded` | `true` | Archive uploaded reels so they live only in `Memories` and stay off your main timeline. |
+| `retention_days` | `30` | Auto-delete unsaved reels after X days (`0` to keep forever). Favourite ❤️, unarchive, or add to another album to keep a reel permanently. |
+| `max_reels_per_run` | `3` | Maximum new reels rendered per scheduled pass. |
 | `output_location` | `/media/noodle-reels` | Local/NAS folder where rendered MP4s are saved. |
 | `music_folder` | `/media/memories-music` | Optional folder of `.mp3`/`.m4a`/`.flac`/`.wav`/`.ogg` tracks for background music. |
 | `schedule_enabled` | `true` | Run automatically once a day at `schedule_time`. |
