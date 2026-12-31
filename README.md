@@ -7,7 +7,7 @@ One Home Assistant App Store repository providing two self-contained apps:
 | App | Upstream | Port | Purpose |
 | :--- | :--- | :---: | :--- |
 | **`noodle-gallery`** | [`open-noodle/gallery`](https://github.com/open-noodle/gallery) | `2283` | All-in-one photo & video server + ML + PostgreSQL (+ pgvector/VectorChord) + Redis |
-| **`noodle-reels`** | Built-in | *(headless)* | Install-and-forget highlight reel generator with optional vision-LLM curation & Intel QSV FFmpeg rendering |
+| **`noodle-reels`** | [`bb12ett/noodle-reels`](https://github.com/bb12ett/noodle-reels) | *(headless)* | Thin HA wrapper for standalone `noodle-reels` highlight-reel generator (16 animated intros, smart LLM curation, VAAPI/QSV) |
 
 > **Why all-in-one?**
 > No separate PostgreSQL or Redis apps to install, wire up, or back up. Everything runs inside Supervisor-managed apps — **with strict storage separation**:
@@ -92,14 +92,11 @@ noodle-gallery-ha-app/
 │       └── entrypoint.sh              # Startup & graceful shutdown orchestrator
 └── noodle-reels/
     ├── config.yaml                    # Headless highlight-reel manifest & options schema
-    ├── build.yaml                     # Base image build args
-    ├── Dockerfile                     # Python 3.12 + FFmpeg + Intel QSV/VAAPI
+    ├── build.yaml                     # Pinned standalone bb12ett/noodle-reels version
+    ├── Dockerfile                     # Thin wrapper over ghcr.io/bb12ett/noodle-reels
     ├── DOCS.md                        # In-HA documentation tab
     ├── icon.png / logo.png            # App icon & logo
-    ├── translations/en.yaml           # Friendly UI labels
-    └── rootfs/usr/local/bin/
-        ├── entrypoint.py              # Daily scheduler & run_on_start runner
-        └── noodle_reels.py            # API client, LLM curator, FFmpeg renderer & uploader
+    └── translations/en.yaml           # Friendly UI labels
 ```
 
 ## Affiliation & License

@@ -61,3 +61,58 @@ jobs:
 
             > Review release notes for any PostgreSQL / VectorChord changes before merging.
           branch: "update/noodle-gallery-${{ steps.latest.outputs.tag }}"
+
+  check-noodle-reels:
+    name: Check bb12ett/noodle-reels
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check latest bb12ett/noodle-reels release
+        id: latest
+        run: |
+          TAG="$(curl -fsSL https://api.github.com/repos/bb12ett/noodle-reels/releases/latest 2>/dev/null | jq -r '.tag_name // empty' || true)"
+          if [ -z "${TAG}" ]; then
+            TAG="$(curl -fsSL https://api.github.com/repos/bb12ett/noodle-reels/tags?per_page=1 2>/dev/null | jq -r '.[0].name // empty' || true)"
+          fi
+          if [ -z "${TAG}" ]; then
+            echo "No release/tag published yet for bb12ett/noodle-reels; skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "ver=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "Latest Noodle Reels release: ${TAG}"
+
+      - name: Compare with build.yaml
+        id: compare
+        if: steps.latest.outputs.skip != 'true'
+        run: |
+          CURRENT="$(grep '^  REELS_VERSION:' noodle-reels/build.yaml | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "current=${CURRENT}" >> "$GITHUB_OUTPUT"
+          if [ "${CURRENT}" != "${{ steps.latest.outputs.ver }}" ]; then
+            echo "update=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "update=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump version files
+        if: steps.compare.outputs.update == 'true'
+        run: |
+          NEW_VER="${{ steps.latest.outputs.ver }}"
+          sed -i -E "s|(REELS_VERSION: \")[^\"]+(\")|\1${NEW_VER}\2|" noodle-reels/build.yaml
+          sed -i -E "s|(noodle-reels:)[^[:space:]\"]+|\1${NEW_VER}|g" noodle-reels/build.yaml
+          sed -i -E "s|(noodle-reels:)[^[:space:]\"]+|\1${NEW_VER}|g" noodle-reels/Dockerfile
+          sed -i -E "s|(^version: \")[^\"]+(\")|\1${NEW_VER}\2|" noodle-reels/config.yaml
+
+      - name: Open Pull Request
+        if: steps.compare.outputs.update == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "chore(noodle-reels): bump to ${{ steps.latest.outputs.tag }}"
+          title: "Bump Noodle Reels to ${{ steps.latest.outputs.tag }}"
+          body: |
+            Automated update from [`bb12ett/noodle-reels`](https://github.com/bb12ett/noodle-reels/releases/tag/${{ steps.latest.outputs.tag }}).
+          branch: "update/noodle-reels-${{ steps.latest.outputs.tag }}"

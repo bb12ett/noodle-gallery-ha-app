@@ -1,5 +1,5 @@
 build_from:
-  amd64: ghcr.io/home-assistant/base:latest
-  aarch64: ghcr.io/home-assistant/base:latest
+  amd64: ghcr.io/bb12ett/noodle-reels:0.2.0
+  aarch64: ghcr.io/bb12ett/noodle-reels:0.2.0
 args:
-  BASE_IMAGE: "ghcr.io/home-assistant/base:latest"
+  REELS_VERSION: "0.2.0"
