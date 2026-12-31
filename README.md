@@ -102,6 +102,8 @@ noodle-gallery-ha-app/
         └── noodle_reels.py            # API client, LLM curator, FFmpeg renderer & uploader
 ```
 
-## License
+## Affiliation & License
 
-MIT
+- **Unofficial community repository:** This repo is an independent Home Assistant packaging of [Noodle Gallery](https://github.com/open-noodle/gallery) and is not officially affiliated with or endorsed by the `open-noodle` project.
+- **Upstream license:** Noodle Gallery (`open-noodle/gallery`) is licensed under **AGPL-3.0**. These apps pull unmodified upstream container images (`ghcr.io/open-noodle/gallery-server` and `ghcr.io/open-noodle/gallery-ml`). Brand artwork (`noodle-gallery/icon.png` and `logo.png`) belongs to `open-noodle/gallery`.
+- **This repository:** Home Assistant wrapper manifests, workflows, scripts, and `noodle-reels` are licensed under **MIT**.
