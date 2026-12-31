@@ -2,7 +2,7 @@
 
 An **install-and-forget** companion app for **Noodle Gallery** (and Immich) that automatically turns your albums, months, and years into polished highlight-reel MP4s and uploads them straight back into your library.
 
-No Web UI to babysit, no login passwords, no model downloads, and no over-aggressive censorship of family pool/beach photos.
+No Web UI to babysit, no login passwords, and no local model downloads.
 
 ## How It Works
 
