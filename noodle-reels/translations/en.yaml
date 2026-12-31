@@ -137,6 +137,9 @@ configuration:
   video_clip_duration:
     name: Video Clip Duration (seconds)
     description: Maximum seconds trimmed from each selected video (background music automatically ducks under video audio).
+  video_clip_mode:
+    name: Video Clip Mode
+    description: "'best' picks the liveliest audio-energy moment, 'full' includes the whole clip (up to 60s), 'start' takes the opening seconds."
   orientation:
     name: Video Orientation
     description: Portrait (1080x1920, ideal for phones) or Landscape (1920x1080, ideal for TVs).

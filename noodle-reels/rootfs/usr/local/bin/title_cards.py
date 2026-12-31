@@ -351,7 +351,7 @@ def _style_globe_zoom(ctx: dict) -> Image.Image:
     for sx, sy, sr in ctx["stars"]:
         draw.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(203, 213, 225, 110))
 
-    home = ctx.get("home_coords") or (53.57, -0.55)
+    home = ctx.get("home_coords") or (51.51, -0.13)
     dest = ctx.get("dest_coords") or (28.1, -15.4)
     lat1, lon1 = home
     lat2, lon2 = dest

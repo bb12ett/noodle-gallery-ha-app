@@ -1,5 +1,5 @@
 name: Noodle Reels
-version: "0.1.4"
+version: "0.2.0"
 slug: noodle_reels
 description: Install-and-forget highlight reel generator for Noodle Gallery / Immich with smart optional vision-LLM curation and Intel QSV FFmpeg rendering
 url: https://github.com/bb12ett/noodle-gallery-ha-app
@@ -72,6 +72,7 @@ options:
   max_items: 60
   photo_duration: 3.5
   video_clip_duration: 5.0
+  video_clip_mode: best
   orientation: portrait
   llm_base_url: ""
   llm_api_key: ""
@@ -128,6 +129,7 @@ schema:
   max_items: int(10,200)
   photo_duration: float(1.5,10.0)
   video_clip_duration: float(2.0,15.0)
+  video_clip_mode: list(best|full|start)
   orientation: list(portrait|landscape)
   llm_base_url: str?
   llm_api_key: password?

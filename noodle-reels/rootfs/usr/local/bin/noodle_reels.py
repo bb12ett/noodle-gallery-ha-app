@@ -781,10 +781,56 @@ def render_photo_segment(
     run_ffmpeg(cmd, f"photo {src.name}")
 
 
+def find_best_video_start(src: Path, total: float, clip_dur: float) -> float:
+    """Pick the liveliest clip_dur window using fast audio RMS energy (fallback: middle)."""
+    if total <= clip_dur + 1.0:
+        return 0.0
+    max_start = total - clip_dur
+    fallback = max(0.0, (total - clip_dur) / 2.0)
+
+    # Measure RMS energy per ~0.5s frame via FFmpeg astats metadata output
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostats",
+        "-i", str(src),
+        "-af", "asetnsamples=n=24000:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-",
+        "-vn", "-f", "null", "-",
+    ]
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=25)
+        levels: list[float] = []
+        for line in proc.stdout.splitlines():
+            if "RMS_level=" in line:
+                val_s = line.split("RMS_level=", 1)[1].strip()
+                if val_s in ("-inf", "inf", "nan"):
+                    levels.append(-90.0)
+                else:
+                    levels.append(float(val_s))
+        if len(levels) < 3:
+            return fallback
+        # Each sample covers ~0.5s (24000 samples @ 48kHz)
+        win = max(1, int(round(clip_dur * 2.0)))
+        if win >= len(levels):
+            return 0.0
+        best_i = 0
+        best_score = -1e9
+        # Slightly skip first/last 0.5s when possible to avoid camera-button clicks
+        lo = 1 if len(levels) - win > 2 else 0
+        hi = max(lo + 1, len(levels) - win - (1 if len(levels) - win > 2 else 0))
+        for i in range(lo, hi):
+            s = sum(levels[i : i + win])
+            if s > best_score:
+                best_score = s
+                best_i = i
+        return max(0.0, min(max_start, best_i * 0.5))
+    except Exception:
+        return fallback
+
+
 def render_video_segment(
     src: Path,
     out_path: Path,
     max_duration: float,
+    video_mode: str,
     width: int,
     height: int,
     enc_name: str,
@@ -792,8 +838,16 @@ def render_video_segment(
 ) -> None:
     pre, post, fmt = enc_args_for_segment(enc_name, enc_opts)
     total = probe_duration(src)
-    clip_dur = min(max_duration, total) if total > 0 else max_duration
-    start_at = 1.0 if total > clip_dur + 1.5 else 0.0
+    mode = video_mode.lower().strip()
+    if mode == "full":
+        clip_dur = min(60.0, total) if total > 0 else max_duration
+        start_at = 0.0
+    elif mode == "start":
+        clip_dur = min(max_duration, total) if total > 0 else max_duration
+        start_at = 1.0 if total > clip_dur + 1.5 else 0.0
+    else:
+        clip_dur = min(max_duration, total) if total > 0 else max_duration
+        start_at = find_best_video_start(src, total, clip_dur) if total > 0 else 0.0
     fade_out = max(0.2, clip_dur - 0.3)
 
     fc = (
@@ -906,6 +960,7 @@ def build_reel(
     subtitle = format_date_range(min(dates), max(dates))
     photo_dur = float(opts.get("photo_duration") or 3.5)
     video_dur = float(opts.get("video_clip_duration") or 5.0)
+    video_mode = str(opts.get("video_clip_mode") or "best")
     output_dir = Path(str(opts.get("output_location") or "/media/noodle-reels"))
     output_dir.mkdir(parents=True, exist_ok=True)
     final_path = output_dir / f"{slugify(title)}.mp4"
@@ -981,7 +1036,7 @@ def build_reel(
             try:
                 client.download_original(item["id"], dl_path)
                 if item.get("type") == "VIDEO":
-                    render_video_segment(dl_path, seg_path, video_dur, width, height, enc_name, enc_opts)
+                    render_video_segment(dl_path, seg_path, video_dur, video_mode, width, height, enc_name, enc_opts)
                 else:
                     render_photo_segment(dl_path, seg_path, photo_dur, width, height, (idx % 2 == 1), enc_name, enc_opts)
                 segs.append(seg_path)

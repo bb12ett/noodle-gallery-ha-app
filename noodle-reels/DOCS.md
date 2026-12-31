@@ -93,6 +93,7 @@ No Web UI to babysit, no login passwords, no model downloads, and no over-aggres
 | `min_items` / `max_items` | `12` / `60` | Lower and upper bounds on selected items per reel. |
 | `photo_duration` | `3.5` | Seconds per photo. |
 | `video_clip_duration` | `5.0` | Maximum seconds per video clip (music ducks automatically under video audio). |
+| `video_clip_mode` | `best` | How videos are trimmed: `best` (finds the liveliest audio-energy window), `full` (keeps full clip up to 60s), or `start` (takes the opening seconds). |
 | `orientation` | `portrait` | `portrait` (`1080×1920`, phone-first) or `landscape` (`1920×1080`). |
 | `llm_base_url` | `""` | Optional OpenAI-compatible base URL (e.g. `https://generativelanguage.googleapis.com/v1beta/openai` or `http://192.168.1.10:11434/v1`). |
 | `llm_api_key` | `""` | Optional API key for the vision LLM. |
