@@ -18,11 +18,12 @@ No Web UI to babysit, no login passwords, and no local model downloads.
    - **Best Of Favourites** (yearly favourites-only reel).
    - **Throwbacks** ("On This Week" across previous years).
    - **Smart Themes** (`Beach & Sea`, `Food & Dining`, `Sunsets & Skies`, `Concerts & Nights Out`).
-2. **Curates smartly (optional Vision LLM):**
-   - If you configure `llm_base_url`, `llm_api_key`, and `llm_model` (any OpenAI-compatible endpoint such as Gemini, OpenAI, OpenRouter, or Ollama), thumbnails are scored in batches.
-   - Utility/junk shots are **filtered out**: hire car inspections, receipts, tickets, boarding passes, screenshots, menus, parking signs, blurry/pocket shots, and near-duplicates.
-   - **Family pool, beach, and swimwear photos are scored normally** — never flagged as "nudity".
-   - If the LLM is unset (or temporarily unreachable), it still produces great reels by spreading favourites, videos, and evenly spaced shots across every day.
+2. **Curates smartly (100% local default + optional Vision LLM):**
+   - **Built-in Local Default (no LLM or cloud API required):**
+     - Instant 0 ms filename filter removes obvious screenshots, screen recordings, receipts, invoices, boarding passes, and QR/barcode files (never drops favourites).
+     - Uses **Noodle Gallery / Immich's existing local CLIP smart search** (`POST /api/search/smart`) to penalize utility clutter (receipts, screenshots, car inspections, tickets/menus, blurry/dark shots) and boost family/scenic highlights. Automatically skips CLIP cleanly if an instance is un-indexed or has ML disabled.
+     - Names trips automatically using a **built-in global GPS & regional naming database** (`place_regions.py`) covering UK counties/national parks, European coasts & islands, cruise corridors (e.g. `Canaries & Madeira Cruise`, `Mediterranean Cruise`), Americas, Asia, Africa, and Oceania.
+   - **Optional Vision LLM:** If you configure `llm_base_url`, `llm_api_key`, and `llm_model` (any OpenAI-compatible endpoint such as Gemini, OpenAI, or OpenRouter), thumbnails are scored in batches instead — and if the LLM is ever unreachable, it seamlessly falls back to the local CLIP + filename + GPS naming pipeline.
 3. **Scales proportionally:**
    - Picks `target_ratio` of each album/period (clamped between `min_items` and `max_items`).
    - Example: a 200-photo holiday at `0.25` ratio picks **50 highlights** evenly spread across every day of the trip — never just 8!
