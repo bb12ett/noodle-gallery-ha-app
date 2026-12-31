@@ -29,6 +29,37 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Read app metadata and build args
+        id: meta
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, yaml
+          app = os.environ["APP"]
+          arch = os.environ["ARCH"]
+          platform = "linux/arm64" if arch == "aarch64" else "linux/amd64"
+          cfg = yaml.safe_load((pathlib.Path(app) / "config.yaml").read_text(encoding="utf-8"))
+          bld = yaml.safe_load((pathlib.Path(app) / "build.yaml").read_text(encoding="utf-8"))
+          version = str(cfg["version"])
+          build_from = bld["build_from"][arch]
+          args = bld.get("args", {}) or {}
+          lines = [
+              f"version={version}",
+              f"platform={platform}",
+              f"build_from={build_from}",
+              "build_args<<EOF",
+              f"BUILD_FROM={build_from}",
+              f"BUILD_ARCH={arch}",
+          ]
+          for k, v in args.items():
+              lines.append(f"{k}={v}")
+          lines.append("EOF")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+        env:
+          APP: ${{ matrix.app }}
+          ARCH: ${{ matrix.arch }}
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -43,22 +74,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push (main / tag / dispatch)
-        if: github.event_name != 'pull_request'
-        uses: home-assistant/builder@2025.02.0
+      - name: Build and push
+        uses: docker/build-push-action@v6
         with:
-          args: |
-            --${{ matrix.arch }}
-            --target /data/${{ matrix.app }}
-            --image "ghcr.io/${{ github.repository_owner }}/{arch}-${{ matrix.app }}"
-            --docker-hub ghcr.io/${{ github.repository_owner }}
-            --docker-hub-check
-
-      - name: Build test (pull request)
-        if: github.event_name == 'pull_request'
-        uses: home-assistant/builder@2025.02.0
-        with:
-          args: |
-            --${{ matrix.arch }}
-            --target /data/${{ matrix.app }}
-            --test
+          context: ${{ matrix.app }}
+          platforms: ${{ steps.meta.outputs.platform }}
+          push: ${{ github.event_name != 'pull_request' }}
+          build-args: ${{ steps.meta.outputs.build_args }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.arch }}-${{ matrix.app }}:${{ steps.meta.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.arch }}-${{ matrix.app }}:latest
+          cache-from: type=gha,scope=${{ matrix.app }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.app }}-${{ matrix.arch }},mode=max
