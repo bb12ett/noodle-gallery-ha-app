@@ -79,50 +79,11 @@ if [[ -f "${OPTIONS_FILE}" ]]; then
     done < <(jq -r '.env_vars[]? | "\(.key)=\(.value)"' "${OPTIONS_FILE}")
 fi
 
-# Optionally mount external SMB/NFS shares defined in app options
-mount_external_shares() {
-    [[ -f "${OPTIONS_FILE}" ]] || return 0
-    local count
-    count="$(jq -r '.external_storage_mounts | length' "${OPTIONS_FILE}")"
-    [[ "${count}" -gt 0 ]] || return 0
-
-    for ((i = 0; i < count; i++)); do
-        local source target fstype user pass opts mount_opts
-        source="$(jq -r ".external_storage_mounts[${i}].source" "${OPTIONS_FILE}")"
-        target="$(jq -r ".external_storage_mounts[${i}].target" "${OPTIONS_FILE}")"
-        fstype="$(jq -r ".external_storage_mounts[${i}].type" "${OPTIONS_FILE}")"
-        user="$(jq -r ".external_storage_mounts[${i}].username // empty" "${OPTIONS_FILE}")"
-        pass="$(jq -r ".external_storage_mounts[${i}].password // empty" "${OPTIONS_FILE}")"
-        opts="$(jq -r ".external_storage_mounts[${i}].options // empty" "${OPTIONS_FILE}")"
-
-        mkdir -p "${target}"
-        if mountpoint -q "${target}"; then
-            log "Already mounted: ${target}"
-            continue
-        fi
-
-        if [[ "${fstype}" == "cifs" ]]; then
-            mount_opts="rw"
-            [[ -n "${user}" ]] && mount_opts="${mount_opts},username=${user}"
-            [[ -n "${pass}" ]] && mount_opts="${mount_opts},password=${pass}"
-            [[ -n "${opts}" ]] && mount_opts="${mount_opts},${opts}"
-            log "Mounting CIFS share ${source} -> ${target}"
-            mount -t cifs "${source}" "${target}" -o "${mount_opts}" || die "Failed to mount ${source} at ${target}"
-        elif [[ "${fstype}" == "nfs" ]]; then
-            mount_opts="${opts:-defaults}"
-            log "Mounting NFS share ${source} -> ${target}"
-            mount -t nfs "${source}" "${target}" -o "${mount_opts}" || die "Failed to mount ${source} at ${target}"
-        fi
-    done
-}
-
 # Create persistent directories
 # Safety: Postgres & Redis ALWAYS stay in /data (local HAOS storage, never SMB)
 mkdir -p "${PGDATA}" "${REDIS_DATA}" "${MODEL_CACHE}" "${SERVER_CACHE}" "${MEDIA_LOCATION}" /data/logs /var/run/postgresql
 chown -R postgres:postgres "${PGDATA}" /data/logs /var/run/postgresql
 chmod 700 "${PGDATA}"
-
-mount_external_shares
 
 # Track child PIDs for graceful shutdown
 PG_STARTED=0

@@ -1,0 +1,67 @@
+#include <tunables/global>
+
+profile noodle_gallery flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # Standard container capabilities required by PostgreSQL (su/initdb), Redis, and Node
+  # No SYS_ADMIN, DAC_READ_SEARCH, NET_ADMIN, SYS_MODULE, or SYS_PTRACE
+  capability chown,
+  capability dac_override,
+  capability fowner,
+  capability fsetid,
+  capability kill,
+  capability net_bind_service,
+  capability setgid,
+  capability setpcap,
+  capability setuid,
+  capability sys_chroot,
+  capability sys_resource,
+
+  # Networking, IPC, and process signaling
+  network,
+  signal,
+  unix,
+
+  # Read/write persistent data, HA media/share mounts, runtime, and temp paths
+  /data/** rwk,
+  /media/** rwk,
+  /share/** rwk,
+  /tmp/** rwk,
+  /var/tmp/** rwk,
+  /run/** rwk,
+  /var/run/** rwk,
+  /dev/shm/** rwk,
+
+  # Read-only SSL certificates and system metadata
+  /ssl/** r,
+  /etc/** r,
+  /proc/** r,
+  /sys/** r,
+
+  # Hardware acceleration & standard device nodes
+  /dev/dri/** rw,
+  /dev/kfd rw,
+  /dev/null rw,
+  /dev/zero rw,
+  /dev/random r,
+  /dev/urandom r,
+  /dev/tty rw,
+  /dev/pts/* rw,
+
+  # Application binaries, libraries, Python ML venv, PostgreSQL, Redis, Node, FFmpeg
+  /usr/local/bin/entrypoint.sh rix,
+  /usr/** rix,
+  /bin/** rix,
+  /sbin/** rix,
+  /opt/** rix,
+  /lib/** mr,
+  /lib64/** mr,
+  /usr/lib/** mr,
+  /usr/local/lib/** mr,
+  /opt/venv/** mr,
+
+  # Explicitly block dangerous filesystem/mount/trace operations
+  deny mount,
+  deny umount,
+  deny ptrace,
+}

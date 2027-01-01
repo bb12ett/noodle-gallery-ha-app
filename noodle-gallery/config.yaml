@@ -1,5 +1,5 @@
 name: Noodle Gallery
-version: "6.0.1-ha1"
+version: "6.0.1-ha2"
 slug: noodle_gallery
 image: "ghcr.io/bb12ett/{arch}-noodle-gallery"
 description: All-in-one Noodle Gallery (Immich fork) photo & video manager with local PostgreSQL + Redis and NAS-ready media storage
@@ -23,9 +23,6 @@ backup_exclude:
   - "**/cache"
   - "**/model-cache"
   - "**/logs"
-privileged:
-  - SYS_ADMIN
-  - DAC_READ_SEARCH
 devices:
   - /dev/dri
   - /dev/dri/renderD128
@@ -51,7 +48,6 @@ options:
   log_level: log
   trusted_proxies: "172.30.32.0/23"
   tz: UTC
-  external_storage_mounts: []
   env_vars: []
 schema:
   media_location: match(^/(media|share)(/.*)?$)
@@ -62,13 +58,6 @@ schema:
   log_level: list(verbose|debug|log|warn|error)
   trusted_proxies: str?
   tz: str?
-  external_storage_mounts:
-    - source: str
-      target: match(^/mnt/[^/]+$)
-      type: list(cifs|nfs)
-      username: str?
-      password: password?
-      options: str?
   env_vars:
     - key: match(^[A-Za-z0-9_]+$)
       value: str

@@ -23,9 +23,6 @@ configuration:
   tz:
     name: Timezone
     description: IANA timezone identifier (e.g. UTC, Europe/London, America/New_York).
-  external_storage_mounts:
-    name: External Storage Mounts
-    description: Optional SMB/CIFS or NFS shares to mount under /mnt/<name> for external libraries or media.
   env_vars:
     name: Extra Environment Variables
     description: Additional environment variables forwarded to Noodle Gallery.

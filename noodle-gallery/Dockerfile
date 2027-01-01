@@ -1,6 +1,6 @@
 # All-in-one Noodle Gallery Home Assistant App
 # - Database (PostgreSQL + pgvector/VectorChord) & Redis/Valkey live in /data (local NVMe/SSD)
-# - Photos / External Libraries live in /media or /share (or optional SMB/NFS mounts under /mnt/*)
+# - Photos / External Libraries live in /media or /share (use HAOS Network Storage for SMB/NFS)
 #
 # Upstream images are pinned in build.yaml:
 #   server: ghcr.io/open-noodle/gallery-server:${NOODLE_VERSION}
@@ -48,12 +48,10 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends \
         bash \
         ca-certificates \
-        cifs-utils \
         curl \
         jq \
         locales \
         lsb-release \
-        nfs-common \
         openssl \
         redis-server \
         tzdata \

@@ -15,7 +15,7 @@ This all-in-one app runs **Noodle Gallery** (an Immich fork with Shared Spaces, 
 
 ## Testing Side-by-Side with Nextcloud Memories
 
-1. Mount your NAS share in Home Assistant (**Settings → System → Storage**) or use `external_storage_mounts` below.
+1. Mount your NAS share in Home Assistant (**Settings → System → Storage → Add network storage**) under `/media` or `/share`.
 2. Point `media_location` at a new empty folder on your NAS (e.g. `/media/root/noodle-gallery`).
 3. Inside Noodle Gallery's web UI (**Administration → External Libraries**), add your existing Nextcloud photo directory (e.g. `/media/root/nextcloud/data/<user>/files/Photos`) as a **read-only** External Library.
 4. Scan to preview your library with Shared Spaces, Global People, and AI search — without moving or modifying any Nextcloud files.
@@ -32,5 +32,10 @@ This all-in-one app runs **Noodle Gallery** (an Immich fork with Shared Spaces, 
 | `log_level` | `log` | `verbose`, `debug`, `log`, `warn`, or `error`. |
 | `trusted_proxies` | `172.30.32.0/23` | CIDR ranges trusted for reverse proxy headers (e.g. NGINX SSL proxy). |
 | `tz` | `UTC` | IANA timezone identifier (e.g. `UTC`, `Europe/London`, `America/New_York`). |
-| `external_storage_mounts` | `[]` | Optional CIFS/SMB or NFS shares mounted under `/mnt/<name>`. |
 | `env_vars` | `[]` | Extra key/value environment variables passed to Noodle Gallery. |
+
+## Security
+
+- **No elevated Linux capabilities:** Mount SMB/NFS shares on the host via **Settings → System → Storage** so the container runs without `SYS_ADMIN` or `DAC_READ_SEARCH`.
+- **Custom AppArmor profile:** `apparmor.txt` confines the container to read-only system/application binaries and explicit read/write access to `/data`, `/media`, `/share`, `/tmp`, and `/dev/dri`/`/dev/kfd` for hardware acceleration.
+- **Direct port `2283`:** Kept mapped (rather than using HA Ingress) so mobile apps and share links can connect directly.
