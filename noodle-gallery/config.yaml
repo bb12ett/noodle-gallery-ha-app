@@ -1,5 +1,5 @@
 name: Noodle Gallery
-version: "6.0.1-ha2"
+version: "6.0.1-ha3"
 slug: noodle_gallery
 image: "ghcr.io/bb12ett/{arch}-noodle-gallery"
 description: All-in-one Noodle Gallery (Immich fork) photo & video manager with local PostgreSQL + Redis and NAS-ready media storage

@@ -32,11 +32,14 @@ profile noodle_gallery flags=(attach_disconnected,mediate_deleted) {
   /var/run/** rwk,
   /dev/shm/** rwk,
 
-  # Read-only SSL certificates and system metadata
+  # Read-only SSL certificates, Immich web build, and system metadata
+  /build/** r,
   /ssl/** r,
   /etc/** r,
   /proc/** r,
   /sys/** r,
+  /var/lib/** rwk,
+  /var/log/** rwk,
 
   # Hardware acceleration & standard device nodes
   /dev/dri/** rw,
